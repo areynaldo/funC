@@ -1,0 +1,142 @@
+(file "main"
+    (import "core:fmt")
+
+    (const "CAPACITY" (int 5))
+    (const "NAME_WIDTH" (int 10))
+
+    (enum "Kind" (member "Cat") (member "Dog") (member "Bird"))
+
+    (struct "Animal" (param "name" (type "string")) (param "kind" (type "Kind")) (param "age" (type "u8")) (param "weight" (type "f32")))
+
+    (struct "Cat" (param "lives" (type "int")))
+    (struct "Dog" (param "tricks" (type "int")))
+    (struct "Bird" (param "wingspan" (type "f32")))
+    (union "Pet" (type "Cat") (type "Dog") (type "Bird"))
+
+    (struct "Zoo" (param "animals" (array (id "CAPACITY") (type "Animal"))) (param "count" (type "int")) (param "fed_grams" (type "u64")))
+
+    (proc "kind_name" (params (param "kind" (type "Kind"))) (type "string")
+        (block
+            (switch (id "kind")
+                (case ((select (id "Kind") "Cat"))
+                    (return (str "cat")))
+                (case ((select (id "Kind") "Dog"))
+                    (return (str "dog")))
+                (case ()
+                    (return (str "bird"))))))
+
+    (proc "column" (params (param "text" (type "string")) (param "width" (type "int")))
+        (block
+            (expr (call (select (id "fmt") "print") (id "text")))
+            (for_range "i" (call (id "len") (id "text")) (id "width")
+                (block
+                    (expr (call (select (id "fmt") "print") (str " ")))))))
+
+    (proc "number_column" (params (param "value" (type "int")) (param "width" (type "int")))
+        (block
+            (expr (call (select (id "fmt") "print") (id "value")))
+            (var "digits" (int 1))
+            (var "rest" (id "value"))
+            (while (ge (id "rest") (int 10))
+                (block
+                    (assign (id "rest") (div (id "rest") (int 10)))
+                    (add_assign (id "digits") (int 1))))
+            (for_range "i" (id "digits") (id "width")
+                (block
+                    (expr (call (select (id "fmt") "print") (str " ")))))))
+
+    (proc "rule" (params (param "width" (type "int")))
+        (block
+            (for_range "i" (int 0) (id "width")
+                (block
+                    (expr (call (select (id "fmt") "print") (str "-")))))
+            (expr (call (select (id "fmt") "println")))))
+
+    (proc "admit" (params (param "zoo" (pointer (type "Zoo"))) (param "animal" (type "Animal"))) (type "bool")
+        (block
+            (if (eq (select (id "zoo") "count") (id "CAPACITY"))
+                (block
+                    (return (id "false"))))
+            (assign (index (select (id "zoo") "animals") (select (id "zoo") "count")) (id "animal"))
+            (add_assign (select (id "zoo") "count") (int 1))
+            (return (id "true"))))
+
+    (proc "feed_all" (params (param "zoo" (pointer (type "Zoo"))) (param "grams" (type "u32")))
+        (block
+            (for_range "i" (int 0) (select (id "zoo") "count")
+                (block
+                    (add_assign (select (index (select (id "zoo") "animals") (id "i")) "weight") (div (call (id "f32") (id "grams")) (float 1000.0)))
+                    (add_assign (select (id "zoo") "fed_grams") (call (id "u64") (id "grams")))))))
+
+    (proc "heaviest" (params (param "zoo" (type "Zoo"))) (type "Animal")
+        (block
+            (var "best" (index (select (id "zoo") "animals") (int 0)))
+            (for_range "i" (int 1) (select (id "zoo") "count")
+                (block
+                    (if (gt (select (index (select (id "zoo") "animals") (id "i")) "weight") (select (id "best") "weight"))
+                        (block
+                            (assign (id "best") (index (select (id "zoo") "animals") (id "i")))))))
+            (return (id "best"))))
+
+    (proc "describe" (params (param "pet" (type "Pet")))
+        (block
+            (type_switch "value" (id "pet")
+                (case ((id "Cat"))
+                    (expr (call (select (id "fmt") "println") (str "a cat with") (select (id "value") "lives") (str "lives"))))
+                (case ((id "Dog"))
+                    (expr (call (select (id "fmt") "println") (str "a dog that knows") (select (id "value") "tricks") (str "tricks"))))
+                (case ((id "Bird"))
+                    (expr (call (select (id "fmt") "println") (str "a bird with a wingspan of") (select (id "value") "wingspan") (str "m")))))))
+
+    (proc "report" (params (param "zoo" (type "Zoo")))
+        (block
+            (expr (call (id "column") (str "name") (id "NAME_WIDTH")))
+            (expr (call (id "column") (str "kind") (int 6)))
+            (expr (call (id "column") (str "age") (int 5)))
+            (expr (call (select (id "fmt") "println") (str "weight")))
+            (expr (call (id "rule") (int 30)))
+            (for_range "i" (int 0) (select (id "zoo") "count")
+                (block
+                    (var "animal" (index (select (id "zoo") "animals") (id "i")))
+                    (expr (call (id "column") (select (id "animal") "name") (id "NAME_WIDTH")))
+                    (expr (call (id "column") (call (id "kind_name") (select (id "animal") "kind")) (int 6)))
+                    (expr (call (id "number_column") (call (id "int") (select (id "animal") "age")) (int 5)))
+                    (expr (call (select (id "fmt") "print") (select (id "animal") "weight")))
+                    (expr (call (select (id "fmt") "println") (str " kg")))))
+            (expr (call (id "rule") (int 30)))))
+
+    (proc "main"
+        (block
+            (typed_var "zoo" (type "Zoo"))
+            (expr (call (select (id "fmt") "println") (str "== Welcome to the funC zoo ==")))
+            (expr (call (select (id "fmt") "println")))
+
+            (expr (call (id "admit") (address (id "zoo")) (literal (type "Animal") (str "Whiskers") (select (id "Kind") "Cat") (int 7) (float 4.5))))
+            (expr (call (id "admit") (address (id "zoo")) (literal (type "Animal") (str "Rex") (select (id "Kind") "Dog") (int 3) (float 12.0))))
+            (expr (call (id "admit") (address (id "zoo")) (literal (type "Animal") (str "Tweety") (select (id "Kind") "Bird") (int 1) (float 0.25))))
+            (expr (call (id "admit") (address (id "zoo")) (literal (type "Animal") (str "Biscuit") (select (id "Kind") "Dog") (int 10) (float 20.5))))
+            (expr (call (id "admit") (address (id "zoo")) (literal (type "Animal") (str "Luna") (select (id "Kind") "Cat") (int 2) (float 3.75))))
+            (if (not (call (id "admit") (address (id "zoo")) (literal (type "Animal") (str "Extra") (select (id "Kind") "Cat") (int 1) (float 1.0))))
+                (block
+                    (expr (call (select (id "fmt") "println") (str "the zoo is full,") (select (id "zoo") "count") (str "of") (id "CAPACITY") (str "places taken")))))
+            (expr (call (select (id "fmt") "println")))
+
+            (expr (call (id "report") (id "zoo")))
+            (expr (call (select (id "fmt") "println")))
+
+            (expr (call (id "feed_all") (address (id "zoo")) (int 250)))
+            (expr (call (select (id "fmt") "println") (str "fed everyone,") (select (id "zoo") "fed_grams") (str "grams of food in total")))
+            (var "star" (call (id "heaviest") (id "zoo")))
+            (expr (call (select (id "fmt") "println") (str "heaviest:") (select (id "star") "name") (str "at") (select (id "star") "weight") (str "kg")))
+            (expr (call (select (id "fmt") "println")))
+
+            (var "pets" (call (id "make") (dynamic_array (type "Pet"))))
+            (expr (call (id "append") (address (id "pets")) (literal (type "Cat") (int 9))))
+            (expr (call (id "append") (address (id "pets")) (literal (type "Dog") (int 4))))
+            (expr (call (id "append") (address (id "pets")) (literal (type "Bird") (float 1.2))))
+            (expr (call (select (id "fmt") "println") (str "the pets' corner:")))
+            (for_each "pet" (id "pets")
+                (block
+                    (expr (call (select (id "fmt") "print") (str "  - ")))
+                    (expr (call (id "describe") (id "pet")))))
+            (expr (call (id "delete") (id "pets"))))))

@@ -1,0 +1,13 @@
+# Which views the editor offers: the core ones (rust, lua, python, go, odin, func) are always there.
+# Leave `views` out to offer every view, or list the ones you want:
+views = rust, python, haskell
+# disable = lisp
+
+# Metaprograms (#meta procedures) compile and run native code with tcc when the program is built,
+# so they are off until a project says so. #macro needs nothing: it is always on.
+meta = on
+# meta.disable = squares        # skip one by name
+# tcc = C:/tools/tcc/tcc.exe    # found on PATH (or in scoop) if left out
+
+# More views: a folder of .syntax files
+# syntaxes = ./views

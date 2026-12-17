@@ -1,0 +1,191 @@
+(file "main"
+    (import "core:fmt")
+
+    (const "LENGTH" (int 4))
+    (const "SCALE" (float 2.5))
+    (directive "assert" (gt (id "LENGTH") (int 0)) (str "the showcase needs a length"))
+
+    (enum "Color" (member "Red") (member "Green" (int 5)) (member "Blue"))
+
+    (enum "Flag" (member "Fast") (member "Strong") (member "Wet"))
+    (bit_set "Flags" (type "Flag"))
+    (distinct "Meters" (type "f32"))
+
+    (struct "Point" (param "x" (type "int")) (param "y" (type "int")))
+
+    (struct "Node" (param "value" (type "int")) (param "next" (pointer (type "Node"))))
+
+    (struct "Particles" (param "x" (type "f32")) (param "y" (type "f32")))
+    (struct "Circle" (param "radius" (type "f32")))
+
+    (struct "Rectangle" (param "width" (type "f32")) (param "height" (type "f32")))
+
+    (union "Shape" (type "Circle") (type "Rectangle"))
+
+    (alias "Operation" (proc_type ((type "int") (type "int")) (type "int")))
+
+    (proc "add" (params (param "a" (type "int")) (param "b" (type "int"))) (type "int")
+        (block
+            (return (add (id "a") (id "b")))))
+
+    (proc "maximum" (params (param "a" (poly "T")) (param "b" (type "T"))) (type "T")
+        (block
+            (if (gt (id "a") (id "b"))
+                (block
+                    (return (id "a"))))
+            (return (id "b"))))
+
+    (proc "swap" (params (param "a" (pointer (poly "T"))) (param "b" (pointer (type "T"))))
+        (block
+            (var "temporary" (deref (id "a")))
+            (assign (deref (id "a")) (deref (id "b")))
+            (assign (deref (id "b")) (id "temporary"))))
+
+    (proc "apply" (params (param "operation" (type "Operation")) (param "a" (type "int")) (param "b" (type "int"))) (type "int")
+        (block
+            (return (call (id "operation") (id "a") (id "b")))))
+
+    (proc "area" (params (param "shape" (type "Shape"))) (type "f32")
+        (block
+            (type_switch "value" (id "shape")
+                (case ((id "Circle"))
+                    (return (mul (mul (float 3.0) (select (id "value") "radius")) (select (id "value") "radius"))))
+                (case ((id "Rectangle"))
+                    (return (mul (select (id "value") "width") (select (id "value") "height"))))
+                (case ()
+                    (return (float 0.0))))))
+
+    (proc "sum_all" (params (param "items" (slice (type "int")))) (type "int")
+        (block
+            (var "sum" (int 0))
+            (for_each "item" (id "items")
+                (block
+                    (add_assign (id "sum") (id "item"))))
+            (return (id "sum"))))
+
+    (proc "collect_squares" (params (param "count" (type "int")) (param "allocator" (type "Allocator"))) (dynamic_array (type "int"))
+        (block
+            (var "result" (call (id "make") (dynamic_array (type "int")) (id "allocator")))
+            (for_range "i" (int 0) (id "count")
+                (block
+                    (expr (call (id "append") (address (id "result")) (mul (id "i") (id "i"))))))
+            (return (id "result"))))
+
+    (proc "smallest" (params (param "items" (dynamic_array (poly "T")))) (type "T")
+        (block
+            (var "best" (index (id "items") (int 0)))
+            (for_each "item" (id "items")
+                (block
+                    (if (lt (id "item") (id "best"))
+                        (block
+                            (assign (id "best") (id "item"))))))
+            (return (id "best"))))
+
+    (proc "main"
+        (block
+            (typed_var "numbers" (array (id "LENGTH") (type "int")))
+            (for_range "i" (int 0) (id "LENGTH")
+                (block
+                    (assign (index (id "numbers") (id "i")) (mul (id "i") (id "i")))))
+            (var "total" (int 0))
+            (for_each "element" (id "numbers")
+                (block
+                    (add_assign (id "total") (id "element"))))
+            (expr (call (select (id "fmt") "println") (str "total:") (id "total") (str "length:") (call (id "len") (id "numbers"))))
+
+            (var "window" (slice_of (id "numbers") (int 1) (int 3)))
+            (expr (call (select (id "fmt") "println") (str "window:") (call (id "len") (id "window")) (index (id "window") (int 0)) (index (id "window") (int 1))))
+
+            (var "point" (literal (type "Point") (int 3) (int 4)))
+            (var "reference" (address (id "point")))
+            (add_assign (select (id "reference") "x") (int 10))
+            (expr (call (select (id "fmt") "println") (select (id "point") "x") (select (id "reference") "y")))
+            (var "named" (literal (type "Point") (field "y" (int 9)) (field "x" (int 8))))
+            (expr (call (select (id "fmt") "println") (select (id "named") "x") (select (id "named") "y")))
+
+            (var "first" (literal (type "Node") (int 1) (id "nil")))
+            (var "second" (literal (type "Node") (int 2) (address (id "first"))))
+            (expr (call (select (id "fmt") "println") (select (select (id "second") "next") "value")))
+
+            (var "color" (select (id "Color") "Green"))
+            (switch (id "color")
+                (case ((select (id "Color") "Red"))
+                    (expr (call (select (id "fmt") "println") (str "red"))))
+                (case ((select (id "Color") "Green") (select (id "Color") "Blue"))
+                    (expr (call (select (id "fmt") "println") (str "green or blue") (call (id "int") (id "color"))))))
+
+            (var "flags" (literal (type "Flags") (select (id "Flag") "Fast")))
+            (expr (call (id "incl") (address (id "flags")) (select (id "Flag") "Wet")))
+            (if (in (select (id "Flag") "Wet") (id "flags"))
+                (block
+                    (expr (call (select (id "fmt") "println") (str "wet")))))
+            (expr (call (select (id "fmt") "println") (in (select (id "Flag") "Strong") (id "flags"))))
+
+            (expr (call (select (id "fmt") "println") (call (id "area") (literal (type "Circle") (float 2.0))) (call (id "area") (literal (type "Rectangle") (float 2.0) (float 3.0)))))
+            (expr (call (select (id "fmt") "println") (call (id "maximum") (int 3) (int 9)) (call (id "maximum") (float 2.5) (float 1.5))))
+            (var "x" (int 1))
+            (var "y" (int 2))
+            (expr (call (id "swap") (address (id "x")) (address (id "y"))))
+            (expr (call (select (id "fmt") "println") (id "x") (id "y")))
+            (expr (call (select (id "fmt") "println") (call (id "apply") (id "add") (int 20) (int 22))))
+
+            (var "length" (add (call (id "Meters") (float 2.5)) (call (id "Meters") (int 1))))
+            (expr (call (select (id "fmt") "println") (mul (call (id "f32") (id "length")) (id "SCALE"))))
+
+            (typed_var "particles" (soa_array (id "LENGTH") (type "Particles")))
+            (assign (select (index (id "particles") (int 1)) "x") (float 1.5))
+            (assign (select (index (id "particles") (int 1)) "y") (mul (select (index (id "particles") (int 1)) "x") (int 2)))
+            (expr (call (select (id "fmt") "println") (select (index (id "particles") (int 1)) "y") (call (id "len") (id "particles"))))
+
+            (var "heap" (call (id "new") (id "int")))
+            (assign (deref (id "heap")) (int 7))
+            (expr (call (select (id "fmt") "println") (deref (id "heap"))))
+            (expr (call (id "free") (id "heap")))
+
+            (var "values" (call (id "make") (slice (type "int")) (int 3)))
+            (assign (index (id "values") (int 0)) (int 5))
+            (expr (call (select (id "fmt") "println") (index (id "values") (int 0)) (call (id "len") (id "values"))))
+            (expr (call (id "delete") (id "values")))
+
+            (typed_var "growing" (dynamic_array (type "int")))
+            (for_through "i" (int 1) (int 10)
+                (block
+                    (expr (call (id "append") (address (id "growing")) (mul (id "i") (id "i"))))))
+            (expr (call (select (id "fmt") "println") (call (id "len") (id "growing")) (call (id "cap") (id "growing")) (index (id "growing") (int 9)) (call (id "sum_all") (slice_of (id "growing") (int 2) (int 5)))))
+            (expr (call (select (id "fmt") "println") (call (id "pop") (address (id "growing"))) (call (id "len") (id "growing"))))
+            (expr (call (id "append") (address (id "growing")) (int 7) (int 8)))
+            (expr (call (id "inject_at") (address (id "growing")) (int 0) (int 100)))
+            (expr (call (id "ordered_remove") (address (id "growing")) (int 1)))
+            (expr (call (id "unordered_remove") (address (id "growing")) (int 0)))
+            (expr (call (id "resize") (address (id "growing")) (int 3)))
+            (expr (call (id "reserve") (address (id "growing")) (int 64)))
+            (expr (call (select (id "fmt") "println") (call (id "len") (id "growing")) (call (id "cap") (id "growing")) (index (id "growing") (int 0)) (index (id "growing") (int 1)) (index (id "growing") (int 2))))
+            (expr (call (id "resize") (address (id "growing")) (int 5)))
+            (expr (call (select (id "fmt") "println") (call (id "len") (id "growing")) (index (id "growing") (int 4))))
+            (expr (call (id "delete") (id "growing")))
+
+            (var "fixed" (literal (slice (type "int")) (int 3) (int 4) (int 5)))
+            (typed_var "empty" (slice (type "int")) (id "nil"))
+            (expr (call (select (id "fmt") "println") (call (id "sum_all") (id "fixed")) (call (id "sum_all") (literal (slice (type "int")) (int 1) (int 2))) (eq (id "empty") (id "nil")) (eq (id "fixed") (id "nil"))))
+
+            (var "arena" (call (id "arena_allocator") (int 1024)))
+            (var "squares" (call (id "collect_squares") (int 6) (id "arena")))
+            (expr (call (select (id "fmt") "println") (index (id "squares") (int 5)) (call (id "len") (id "squares")) (call (id "smallest") (id "squares"))))
+            (expr (call (id "arena_reset") (id "arena")))
+            (var "reused" (call (id "new") (id "int") (id "arena")))
+            (expr (call (select (id "fmt") "println") (deref (id "reused"))))
+            (expr (call (id "arena_destroy") (id "arena")))
+
+            (defer (expr (call (select (id "fmt") "println") (str "deferred"))))
+            (for_through "i" (int 0) (int 10)
+                (block
+                    (if (eq (id "i") (int 2))
+                        (block
+                            (continue)))
+                    (if (gt (id "i") (int 3))
+                        (block
+                            (break)))
+                    (defer (expr (call (select (id "fmt") "println") (str "loop") (id "i"))))))
+            (no_bounds_check
+                (block
+                    (expr (call (select (id "fmt") "println") (index (id "numbers") (int 2)))))))))

@@ -1,0 +1,59 @@
+(file "main"
+    (import "core:fmt")
+
+    (const "GREETING" (str "Hellope"))
+
+    (proc "checksum" (params (param "text" (type "string"))) (type "u32")
+        (block
+            (typed_var "total" (type "u32") (int 0))
+            (for_each "byte" (id "text")
+                (block
+                    (assign (id "total") (add (mul (id "total") (int 31)) (call (id "u32") (id "byte"))))))
+            (return (id "total"))))
+
+    (proc "count_of" (params (param "text" (type "string")) (param "letter" (type "u8"))) (type "int")
+        (block
+            (var "count" (int 0))
+            (for_range "i" (int 0) (call (id "len") (id "text"))
+                (block
+                    (if (eq (index (id "text") (id "i")) (id "letter"))
+                        (block
+                            (add_assign (id "count") (int 1))))))
+            (return (id "count"))))
+
+    (proc "starts_with" (params (param "text" (type "string")) (param "prefix" (type "string"))) (type "bool")
+        (block
+            (if (gt (call (id "len") (id "prefix")) (call (id "len") (id "text")))
+                (block
+                    (return (id "false"))))
+            (return (eq (slice_of (id "text") (int 0) (call (id "len") (id "prefix"))) (id "prefix")))))
+
+    (proc "main"
+        (block
+            (typed_var "small" (type "i8") (int 100))
+            (typed_var "medium" (type "i16") (int 30000))
+            (typed_var "regular" (type "i32") (int 2000000000))
+            (typed_var "large" (type "i64") (int 9000000000))
+            (typed_var "byte_value" (type "u8") (int 250))
+            (typed_var "word" (type "u16") (int 65000))
+            (typed_var "double_word" (type "u32") (int 4000000000))
+            (typed_var "quad_word" (type "u64") (int 18000000000))
+            (expr (call (select (id "fmt") "println") (str "integers:") (id "small") (id "medium") (id "regular") (id "large")))
+            (expr (call (select (id "fmt") "println") (str "unsigned:") (id "byte_value") (id "word") (id "double_word") (id "quad_word")))
+            (expr (call (select (id "fmt") "println") (str "sum:") (add (id "large") (call (id "i64") (id "regular"))) (mul (id "quad_word") (int 2))))
+
+            (typed_var "single" (type "f32") (float 1.5))
+            (typed_var "precise" (type "f64") (float 3.14159265358979))
+            (expr (call (select (id "fmt") "println") (str "floats:") (id "single") (id "precise") (mul (call (id "f64") (id "single")) (id "precise"))))
+            (expr (call (select (id "fmt") "println") (str "narrowing:") (call (id "i8") (add (id "small") (int 100))) (call (id "u8") (add (id "byte_value") (int 10)))))
+
+            (expr (call (select (id "fmt") "println") (id "GREETING") (str "has") (call (id "len") (id "GREETING")) (str "bytes")))
+            (expr (call (select (id "fmt") "println") (str "first byte:") (index (id "GREETING") (int 0)) (str "last byte:") (index (id "GREETING") (sub (call (id "len") (id "GREETING")) (int 1)))))
+            (expr (call (select (id "fmt") "println") (str "slice:") (slice_of (id "GREETING") (int 0) (int 5)) (slice_of (id "GREETING") (int 5) _)))
+            (expr (call (select (id "fmt") "println") (str "l count:") (call (id "count_of") (id "GREETING") (int 108))))
+            (expr (call (select (id "fmt") "println") (str "checksum:") (call (id "checksum") (id "GREETING"))))
+            (expr (call (select (id "fmt") "println") (str "starts with Hell:") (call (id "starts_with") (id "GREETING") (str "Hell")) (str "starts with Help:") (call (id "starts_with") (id "GREETING") (str "Help"))))
+            (expr (call (select (id "fmt") "println") (str "compare:") (lt (str "apple") (str "banana")) (lt (str "pear") (str "peach")) (eq (id "GREETING") (str "Hellope")) (ne (id "GREETING") (str "Hellope"))))
+
+            (var "empty" (str ""))
+            (expr (call (select (id "fmt") "println") (str "empty:") (call (id "len") (id "empty")) (eq (id "empty") (str "")))))))

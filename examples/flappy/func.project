@@ -1,0 +1,9 @@
+# Flappy bird, with raylib. Install raylib first (Windows: `scoop bucket add extras`, `scoop install raylib-mingw`),
+# or point RAYLIB at a folder with include/ and lib/ (libraylib.a). The scoop folder is the fallback.
+include = $RAYLIB/include, $USERPROFILE/scoop/apps/raylib-mingw/current/include
+libs = $RAYLIB/lib, $USERPROFILE/scoop/apps/raylib-mingw/current/lib
+# the mingw build of raylib needs one function the zig toolchain names differently, and the Windows libraries
+sources = shim.c
+flags = -lopengl32 -lgdi32 -lwinmm -lshell32 -luser32
+
+# raylib.fodin comes with funC (the vendor folder); the views are the usual ones

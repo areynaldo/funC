@@ -24,7 +24,7 @@
                             (return (str "Buzz"))))
                     (return (str ""))))))
 
-    (proc "main"
+    (proc "other_things"
         (block
             (var "i" (int 1))
             (while (le (id "i") (id "limit"))

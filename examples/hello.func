@@ -3,10 +3,7 @@
 
     (proc "main"
         (block
+            (unparsed "int i = a + 1;")
             (expr (call (select (id "fmt") "println") (str "Hellope!")))
-            (expr (call (select (id "fmt") "println") (str "Hellope!")))
-            (expr (call (select (id "fmt") "println") (str "Hellope!")))
-            (expr (call (select (id "fmt") "println") (str "Hellope!")))
-            (expr (call (select (id "fmt") "println") (str "Hellope!")))
-            (expr (call (select (id "fmt") "println") (str "Hellope!")))
-            (expr (call (select (id "fmt") "println") (str "Hellope!"))))))
+            (expr (call (select (id "fmt") "println") (str "Mierda!")))
+            (expr (call (select (id "fmt") "println") (str "Sida!"))))))

@@ -1,0 +1,30 @@
+package main
+import "core:fmt"
+
+#macro twice :: proc(x: expr) -> expr {
+    return x + x
+}
+
+#macro swap :: proc(a: expr, b: expr) {
+    t := a
+    a = b
+    b = t
+}
+
+#macro repeat_print :: proc(n: expr, message: expr) {
+    for i in 0..<n {
+        fmt.println(i, message)
+    }
+}
+
+#macro quad :: proc(x: expr) -> expr {
+    return twice(twice(x))
+}
+
+main :: proc() {
+    t := 1
+    u := 2
+    swap(t, u)
+    fmt.println(t, u, twice(21), quad(3))
+    repeat_print(2, "hi")
+}

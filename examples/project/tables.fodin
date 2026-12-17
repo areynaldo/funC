@@ -1,0 +1,22 @@
+package main
+import "core:fmt"
+
+LIMIT :: 6
+
+// a metaprogram is ordinary funC, run by tcc at build time: what it prints is declarations
+#meta squares :: proc() {
+    fmt.println("SQUARE_COUNT ::", LIMIT)
+    fmt.println("square_of :: proc(i: int) -> int {")
+    fmt.println("    switch i {")
+    for i in 0..<LIMIT {
+        fmt.println("    case", i, ":")
+        fmt.println("        return", i * i)
+    }
+    fmt.println("    }")
+    fmt.println("    return -1")
+    fmt.println("}")
+}
+
+main :: proc() {
+    fmt.println(square_of(3), square_of(5), SQUARE_COUNT)
+}
