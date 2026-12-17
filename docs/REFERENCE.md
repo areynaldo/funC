@@ -34,6 +34,9 @@ error[F0003]: `fib2` is not defined
    = help: a similar name exists: `fib`
 ```
 - **User-defined syntaxes.** A short `.syntax` file per notation, with one rule per node kind ([c.syntax](../syntaxes/c.syntax) documents the format). Each can spell the primitive types its own way (`type.f64 = double` in C, `float64` in Go, `Double` in Haskell); the tree keeps `f64`. There are ten built in: the tree form, Odin, Lua, Python, GDScript, Go, Rust, C, Haskell and Lisp.
+- **Comments are part of the tree.** A doc comment (right above a declaration, field or member), a note (any other comment above an item) and a trailing comment all move between views, each written with the syntax's own marker (`//`, `#`, `--`, `;`).
+- **Hygienic macros and metaprograms.** A `#macro` is a procedure whose call is replaced by its body. It sees the scope it is *defined* in, what it declares can't clash with the caller's, and a backtick (`` `game ``) reaches the caller's variable on purpose. A `#meta` procedure runs at build time and adds declarations (`meta = on` in `func.project`). A syntax can spell a directive its own way (`directive.macro = '@macro' [newline target]`). See [Design](../DESIGN.md).
+- **Runs in the browser.** The parser, printer, checker and C89 backend build to WebAssembly (`odin build web -target:js_wasm32`). The [playground](https://areynaldo.com/func/) shows one program in any view, or as C89, as you type.
 - **Conversion loses nothing.** The loader checks that every rule uses each field exactly once. Precedence lives in the core, so each syntax gets its parentheses right without spelling them out. Typed blank lines are kept, and lines that don't parse are stored as typed instead of being dropped.
 - **A typed language shaped like Odin.** See [Language](#language). A checker reports errors in words that read the same in any syntax, such as `adding needs two ints, got an int and a bool`.
 - **C89 backend.** The generated C builds with `-std=c89 -pedantic -Wall -Wextra -Werror`, and everything above has a plain C89 spelling (arrays, slices, unions and generics included).
@@ -97,5 +100,6 @@ In VS Code, reload the window and open a `.func` file. A view opens beside it, a
 | [syntaxes/](../syntaxes/) | Built-in syntaxes, embedded at compile time |
 | [backends/c89/](../backends/c89/) | C89 code generator: types and generated functions, expressions, statements |
 | [cli/](../cli/), [lsp/](../lsp/), [editors/vscode/](../editors/vscode/) | Command-line tool, language server, VS Code extension |
+| [web/](../web/) | The compiler as WebAssembly, and `build.ps1` to copy it into a site |
 
 Tests: `odin test lang`, `odin test backends/c89` (builds and runs the output with `zig cc`, `cc`, `gcc` or `clang` when one is installed) and `node lsp/smoke_test.mjs`. The roadmap is in [TODO.md](../TODO.md).

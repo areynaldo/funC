@@ -31,6 +31,8 @@ Edit one view. The other views change with it. Nothing is lost.
 
 ## Try it
 
+No install: the [playground](https://areynaldo.com/func/) runs funC in your browser. Or from a checkout:
+
 ```text
 funC check examples/fib.func              check a program
 funC print examples/fib.func rust         show it in another view
@@ -44,5 +46,6 @@ Build it with [Odin](https://odin-lang.org/): `odin build cli -out:bin/funC.exe`
 ## Learn more
 
 - [Reference](docs/REFERENCE.md): the language, the views and the tools.
+- [Playground](https://areynaldo.com/func/): one program in any syntax, or as C89, in the browser.
 - [Design](DESIGN.md): how macros and extensions work.
 - [Examples](examples/): programs, a macro example and a project file.
