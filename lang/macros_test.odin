@@ -237,3 +237,29 @@ test_alternate_spellings :: proc(t: ^testing.T) {
 	_, loader_diagnostics := new_syntax("name = bad\nextension = .fbad\nextends = odin\nif.other = first ' ? ' rest\n", context.temp_allocator)
 	testing.expect(t, len(loader_diagnostics) > 0)
 }
+
+// how the writer spelled a call is kept in the tree: the pipe view shows `a |> twice()` as it was typed, though it
+// would write `twice(a)` for a call of its own, and a view with no pipe shows the usual call
+@(test)
+test_spelling_is_a_mark :: proc(t: ^testing.T) {
+	source := "package main\nmain :: proc() {\n\tb := a |> twice()\n\tc := twice(a)\n}\n"
+	pipe := find_syntax("pipe")
+	tree: Tree
+	tree_init(&tree)
+	defer tree_destroy(&tree)
+	root, diagnostics := parse(&tree, pipe, source)
+	testing.expect_value(t, len(diagnostics), 0)
+	view := print_tree(&tree, pipe, root)
+	defer delete(view)
+	testing.expect(t, strings.contains(view, "b := a |> twice()"), view)
+	testing.expect(t, strings.contains(view, "c := twice(a)"), view)
+	other := print_tree(&tree, find_syntax("odin"), root)
+	defer delete(other)
+	testing.expect(t, strings.contains(other, "b := twice(a)"), other)
+	// the mark isn't a different tree
+	plain: Tree
+	tree_init(&plain)
+	defer tree_destroy(&plain)
+	plain_root, _ := parse(&plain, find_syntax("odin"), other)
+	testing.expect_value(t, print_tree(&plain, find_syntax("func"), plain_root), print_tree(&tree, find_syntax("func"), root))
+}

@@ -415,6 +415,9 @@ test_reset_reuses_memory :: proc(t: ^testing.T) {
 	tree_init(&tree)
 	defer tree_destroy(&tree)
 	_, _ = parse(&tree, syntax("func"), ALL_FEATURES)
+	// the first parse can pad a little differently (alignment of the first blocks): measure from the second
+	tree_reset(&tree)
+	_, _ = parse(&tree, syntax("func"), ALL_FEATURES)
 	used, reserved := tree.arena.total_used, tree.arena.total_reserved
 	for _ in 0 ..< 100 {
 		tree_reset(&tree)

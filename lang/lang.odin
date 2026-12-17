@@ -123,6 +123,8 @@ Node :: struct {
 	end:   u32,
 	flags: bit_set[Node_Flag;u8],
 	comment: u32, // an index into Tree.comments: what was written around the node in a list; 0 for nothing (comments.odin)
+	spelling: Atom, // the name of the other way to write it the source used (`call.pipe`: pipe); 0 for the usual one. A mark of how
+	                // its writer wanted it shown: a view with a spelling of that name prints it that way, any other ignores it
 }
 
 Node_Flag :: enum u8 {
@@ -851,6 +853,16 @@ print_node :: proc(printer: ^Printer, node_id: Node_Id) {
 // the other way to write a node that this syntax prefers for it, if any (`a |> f(b)` for a call whose first argument is a call)
 find_alternate :: proc(printer: ^Printer, node: Node) -> ^Alternate {
 	if node.kind not_in printer.syntax.has_alternate do return nil
+	// the way its writer spelled it, when this syntax has a spelling of that name, wherever it would not choose it
+	if node.spelling != 0 {
+		name := atom_text(printer.tree, node.spelling)
+		for &alternate in printer.syntax.alternates {
+			if alternate.kind != node.kind || alternate.name != name do continue
+			items := list_items(printer.tree, node.slots[alternate.parts[0].slot])
+			if len(items) == 0 || (alternate.not_imported && names_import(printer.tree, items[0])) do break
+			return &alternate
+		}
+	}
 	for &alternate in printer.syntax.alternates {
 		if alternate.kind != node.kind || !alternate.prints do continue
 		items := list_items(printer.tree, node.slots[alternate.parts[0].slot])
@@ -1276,6 +1288,7 @@ parse_rule_from_start :: proc(parser: ^Parser, kind: Node_Kind, first_child: Nod
 				append(&items, first_child)
 				for item in list_items(parser.tree, node.slots[head.slot]) do append(&items, item)
 				node.slots[head.slot] = add_list(parser.tree, items[:])
+				node.spelling = intern(&parser.tree.atoms, alternate.name)
 				spelled = true
 				parser.head, parser.no_postfix = saved_head, {}
 				break

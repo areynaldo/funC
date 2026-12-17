@@ -115,3 +115,8 @@ A syntax can write a kind a second way without the language knowing anything abo
 `first` is the first item of the list and `rest` the others. `when first call` (or `when function id`, a field name)
 says when to print it this way; without `when` the spelling is only read. Only a kind that continues an
 expression (a call, a selection, an index) can have one. Several `when` fields can be given (`when first id call function id`), and `unless imported` keeps a package name (`fmt` in `fmt.println(x)`) from being read as the first argument. The name after the dot is yours: nothing implements `pipe`.
+
+The tree remembers which spelling the source used (a mark on the node, like a blank line or a comment). A view with a
+spelling of that name writes the node that way again, even where its `when` would not choose it, so `a |> f()` stays as
+typed. Any other view ignores the mark and writes the usual call, and the mark never changes the program. A spelling
+without a `when` is only ever written where the source used it.
