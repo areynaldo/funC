@@ -1,12 +1,12 @@
 // Semantic checks, the same for every syntax: names refer to something, values have the right
 // types, calls match what they call, procedures with a result return one on every path.
 // The type of every expression ends up in tree.types, for backends.
-// Unparsed lines are skipped: their parse error was already reported.
+// Declarations and statements are here; expressions and calls are in check_expressions.odin,
+// generic procedures in check_generics.odin. Unparsed lines are skipped: their parse error was already reported.
 package lang
 
 import "base:runtime"
 import "core:fmt"
-import "core:strconv"
 import "core:strings"
 
 Package_Member :: struct {
@@ -22,7 +22,7 @@ Known_Package :: struct {
 
 // what backends know how to compile
 KNOWN_PACKAGES := []Known_Package {
-	{"core:fmt", {{"println", 0, -1, .None}, {"print", 0, -1, .None}}},
+	{"core:fmt", {{"println", 0, -1, TYPE_NONE}, {"print", 0, -1, TYPE_NONE}}},
 }
 
 find_package :: proc(path: string) -> ^Known_Package {
@@ -37,33 +37,62 @@ package_alias :: proc(path: string) -> string {
 }
 
 // names that are always there and can't be declared again
-CONSTANTS :: [?]string{"true", "false"}
+CONSTANTS :: [?]string{"true", "false", "nil"}
+
+// The procedures the language itself provides: one row each, for the checker and every backend.
+// A new one is a row here, a case in check_builtin and a case in a backend's builtin_value.
+Builtin :: struct {
+	name:        string,
+	least, most: int, // argument count; most = -1 for any
+	// the first argument is a pointer to a dynamic array (`&items`): the procedure changes it
+	on_array:    bool,
+}
+
+BUILTINS := [?]Builtin {
+	{"len", 1, 1, false}, {"cap", 1, 1, false}, {"new", 1, 2, false}, {"free", 1, 2, false},
+	{"make", 1, 3, false}, {"delete", 1, 2, false},
+	{"append", 2, -1, true}, {"pop", 1, 1, true}, {"clear", 1, 1, true},
+	{"reserve", 2, 2, true}, {"resize", 2, 2, true}, {"inject_at", 3, 3, true},
+	{"ordered_remove", 2, 2, true}, {"unordered_remove", 2, 2, true},
+	{"incl", 2, 2, false}, {"excl", 2, 2, false},
+	{"heap_allocator", 0, 0, false}, {"arena_allocator", 1, 1, false}, {"arena_reset", 1, 1, false}, {"arena_destroy", 1, 1, false},
+}
+
+find_builtin :: proc(name: string) -> ^Builtin {
+	for &builtin in BUILTINS do if builtin.name == name do return &builtin
+	return nil
+}
 
 Symbol_Kind :: enum u8 {
 	Package,
 	Procedure,
 	Variable,
 	Constant,
+	Type_Name, // a declared type, or a type parameter bound by an instance
 }
 
 Symbol :: struct {
 	name: string,
 	kind: Symbol_Kind,
-	node: Node_Id, // the declaration; 0 for constants
-	type: Type,
+	node: Node_Id, // the declaration; 0 for constants like `true` and for type parameters
+	type: Type, // a variable's or constant's type, the type a Type_Name stands for
 }
 
 Checker :: struct {
-	tree:        ^Tree,
+	tree:         ^Tree,
 	// all scopes on one stack: a scope is the length to truncate back to when it ends
-	symbols:     [dynamic]Symbol,
-	diagnostics: ^[dynamic]Diagnostic,
-	temporary:   runtime.Allocator, // scratch, gone when check returns
-	procedure:   Node_Id, // the one whose body is being checked
-	result:      Type, // what it returns, None if nothing
+	symbols:      [dynamic]Symbol,
+	diagnostics:  ^[dynamic]Diagnostic,
+	temporary:    runtime.Allocator, // scratch, gone when check returns
+	procedure:    Node_Id, // the one whose body is being checked
+	result:       Type, // what it returns, None if nothing
+	loops:        int, // how many loops and switches enclose the statement being checked
+	breakables:   int,
+	file_symbols: int, // how many symbols are the file's own: what an instantiated procedure sees
 }
 
 check :: proc(tree: ^Tree, root: Node_Id, diagnostics: ^[dynamic]Diagnostic) {
+	zone(.Check)
 	if root == 0 do return
 	scratch := scratch_begin()
 	defer scratch_end(scratch)
@@ -73,34 +102,74 @@ check :: proc(tree: ^Tree, root: Node_Id, diagnostics: ^[dynamic]Diagnostic) {
 		diagnostics = diagnostics,
 		temporary   = scratch.allocator,
 	}
-	resize(&tree.types, len(tree.nodes))
-	for name in CONSTANTS do append(&checker.symbols, Symbol{name, .Constant, 0, .Bool})
+	grow_columns(tree)
+	for name in CONSTANTS do append(&checker.symbols, Symbol{name, .Constant, 0, name == "nil" ? TYPE_NIL : TYPE_BOOL})
 	file_scope := len(checker.symbols)
-	declarations := list_items(tree, tree.nodes[root].slots[0])
+	// directives are checked as themselves; every other pass sees the declarations they're attached to
+	declarations := list_unwrapped(tree, tree.nodes[root].slots[0], scratch.allocator)
 
-	// imports and procedures are visible everywhere; variables from where they're declared
+	// Names first: imports, procedures and types are visible everywhere, in any order
 	for declaration in declarations {
 		node := tree.nodes[declaration]
 		#partial switch node.kind {
 		case .Import:
 			path := atom_text(tree, node.atom)
 			if find_package(path) == nil do report(&checker, .Unknown_Package, declaration, path)
-			declare(&checker, file_scope, package_alias(path), .Package, declaration, .Invalid)
+			declare(&checker, file_scope, package_alias(path), .Package, declaration, TYPE_INVALID)
 		case .FunctionDeclaration:
+			declare(&checker, file_scope, atom_text(tree, node.atom), .Procedure, declaration, TYPE_INVALID)
+		case .StructDeclaration, .UnionDeclaration, .EnumDeclaration, .BitSetDeclaration, .DistinctDeclaration:
+			type := intern_type(tree, DECLARED_TYPE_KINDS[node.kind], 0, 0, declaration)
+			tree.types[declaration] = type
+			declare(&checker, file_scope, atom_text(tree, node.atom), .Type_Name, declaration, type)
+		case .AliasDeclaration:
+			tree.types[declaration] = TYPE_NIL // not worked out yet: named_type does it when the name is first used
+			declare(&checker, file_scope, atom_text(tree, node.atom), .Type_Name, declaration, TYPE_INVALID)
+		}
+	}
+	// then constants, which array lengths and enum values may use; then what the types are made of,
+	// the procedures' signatures, and the variables, which exist from where they're declared
+	for declaration in declarations do if tree.nodes[declaration].kind == .ConstantDeclaration {
+		check_constant(&checker, file_scope, declaration)
+	}
+	check_directives(&checker, tree.nodes[root].slots[0])
+	for declaration in declarations {
+		if tree.nodes[declaration].kind == .AliasDeclaration do named_type(&checker, Symbol{kind = .Type_Name, node = declaration})
+	}
+	for declaration in declarations do check_type_declaration(&checker, declaration)
+	for declaration in declarations {
+		if tree.nodes[declaration].kind == .FunctionDeclaration && !is_generic(tree, declaration) {
 			check_signature(&checker, declaration)
-			declare(&checker, file_scope, atom_text(tree, node.atom), .Procedure, declaration, .Invalid)
 		}
 	}
 	for declaration in declarations {
-		node := tree.nodes[declaration]
-		if node.kind != .VariableDeclaration do continue
-		type := check_value(&checker, Node_Id(node.slots[0]))
-		tree.types[declaration] = type
-		declare(&checker, file_scope, atom_text(tree, node.atom), .Variable, declaration, type)
+		#partial switch tree.nodes[declaration].kind {
+		case .VariableDeclaration, .TypedVariable:
+			check_variable(&checker, file_scope, declaration)
+			checker.file_symbols = len(checker.symbols)
+		}
 	}
+	checker.file_symbols = len(checker.symbols)
 	for declaration in declarations {
-		if tree.nodes[declaration].kind == .FunctionDeclaration do check_procedure(&checker, declaration)
+		if tree.nodes[declaration].kind == .FunctionDeclaration && !is_generic(tree, declaration) {
+			check_procedure(&checker, declaration)
+		}
 	}
+}
+
+DECLARED_TYPE_KINDS := #partial [Node_Kind]Type_Kind {
+	.StructDeclaration   = .Struct,
+	.UnionDeclaration    = .Union,
+	.EnumDeclaration     = .Enum,
+	.BitSetDeclaration   = .Bit_Set,
+	.DistinctDeclaration = .Distinct,
+}
+
+// a node can be added after the columns were sized, by instantiating a generic procedure
+grow_columns :: proc(tree: ^Tree) {
+	resize(&tree.types, len(tree.nodes))
+	resize(&tree.targets, len(tree.nodes))
+	resize(&tree.calls, len(tree.nodes))
 }
 
 // ---- reporting ----
@@ -112,20 +181,34 @@ report :: proc(checker: ^Checker, code: Diagnostic_Code, node: Node_Id, name: st
 }
 
 // a message about types; it lives in the tree, like the diagnostic
-type_error :: proc(checker: ^Checker, node: Node_Id, format: string, args: ..any) {
-	report(checker, .Type_Error, node, "", fmt.aprintf(format, ..args, allocator = tree_allocator(checker.tree)))
+type_error :: proc(checker: ^Checker, node: Node_Id, format: string, args: ..any) -> ^Diagnostic {
+	return report(checker, .Type_Error, node, "", fmt.aprintf(format, ..args, allocator = tree_allocator(checker.tree)))
 }
 
-// "an int", "a string"
-a :: proc(type: Type) -> string {
-	switch type {
-	case .Int:     return "an int"
-	case .Bool:    return "a bool"
-	case .String:  return "a string"
-	case .None:    return "nothing"
-	case .Invalid: return "an invalid value"
-	}
-	return ""
+// text for a label or a help line, kept as long as the tree
+note :: proc(checker: ^Checker, format: string, args: ..any) -> string {
+	return fmt.aprintf(format, ..args, allocator = tree_allocator(checker.tree))
+}
+
+// a name that isn't defined, with the closest one that is as a suggestion
+undefined_name :: proc(checker: ^Checker, node: Node_Id, name: string) {
+	diagnostic := report(checker, .Undefined_Name, node, name)
+	diagnostic.label = "not found in this scope"
+	candidates := make([dynamic]string, checker.temporary)
+	for symbol in checker.symbols do if symbol.node != 0 || symbol.kind != .Constant do append(&candidates, symbol.name)
+	for builtin in BUILTINS do append(&candidates, builtin.name)
+	for primitive in Type_Kind.Bool ..= Type_Kind.Allocator do append(&candidates, PRIMITIVE_NAMES[primitive])
+	if similar, found := closest_name(name, candidates[:]); found do diagnostic.help = note(checker, "a similar name exists: `%s`", similar)
+}
+
+// "expected `int`, found a string", for the label under a value of the wrong type
+mismatch_label :: proc(checker: ^Checker, want, have: Type) -> string {
+	return note(checker, "expected %s, found %s", phrase(checker, want), phrase(checker, have))
+}
+
+// "an int", "a `[5]f32`"
+phrase :: proc(checker: ^Checker, type: Type) -> string {
+	return type_phrase(checker.tree, type)
 }
 
 // ---- scopes ----
@@ -151,19 +234,235 @@ lookup :: proc(checker: ^Checker, name: string) -> (Symbol, bool) {
 	return {}, false
 }
 
-// ---- procedures ----
+// ---- types ----
 
 resolve_type :: proc(checker: ^Checker, type_node: Node_Id) -> Type {
-	name := atom_text(checker.tree, checker.tree.nodes[type_node].atom)
-	type: Type
-	switch name {
-	case "int":    type = .Int
-	case "bool":   type = .Bool
-	case "string": type = .String
-	case:          report(checker, .Unknown_Type, type_node, name)
+	tree := checker.tree
+	node := tree.nodes[type_node]
+	type := TYPE_INVALID
+	#partial switch node.kind {
+	case .Type, .PolymorphicType:
+		name := atom_text(tree, node.atom)
+		if symbol, found := lookup(checker, name); found && symbol.kind == .Type_Name {
+			type = named_type(checker, symbol)
+		} else if primitive, is_primitive := primitive_type(name); is_primitive {
+			type = primitive
+		} else {
+			unknown_type(checker, type_node, name)
+		}
+	case .ArrayType, .SoaArrayType:
+		element := resolve_type(checker, Node_Id(node.slots[1]))
+		length, ok := constant_integer(checker, Node_Id(node.slots[0]))
+		switch {
+		case !ok || length <= 0 || length > 1 << 30:
+			type_error(checker, Node_Id(node.slots[0]), "an array length must be a constant integer above zero")
+		case node.kind == .SoaArrayType && underlying_kind(tree, element) != .Struct && element != TYPE_INVALID:
+			type_error(checker, type_node, "`#soa` arrays hold structs, not %s", phrase(checker, element))
+		case:
+			type = intern_type(tree, node.kind == .ArrayType ? .Array : .Soa_Array, element, u32(length))
+		}
+	case .SliceType:
+		type = intern_type(tree, .Slice, resolve_type(checker, Node_Id(node.slots[0])))
+	case .DynamicArrayType:
+		type = intern_type(tree, .Dynamic_Array, resolve_type(checker, Node_Id(node.slots[0])))
+	case .PointerType:
+		type = intern_type(tree, .Pointer, resolve_type(checker, Node_Id(node.slots[0])))
+	case .ProcedureType:
+		parameters := make([]Type, len(list_items(tree, node.slots[0])), checker.temporary)
+		for parameter, index in list_items(tree, node.slots[0]) do parameters[index] = resolve_type(checker, parameter)
+		result := TYPE_NONE
+		if node.slots[1] != 0 do result = resolve_type(checker, Node_Id(node.slots[1]))
+		type = procedure_type(tree, parameters, result)
 	}
-	checker.tree.types[type_node] = type
+	tree.types[type_node] = type
 	return type
+}
+
+// the type a name stands for. An alias is worked out the first time it's used, wherever in the file that is
+named_type :: proc(checker: ^Checker, symbol: Symbol) -> Type {
+	tree := checker.tree
+	if symbol.node == 0 || tree.nodes[symbol.node].kind != .AliasDeclaration do return symbol.type
+	alias := symbol.node
+	switch tree.types[alias] {
+	case TYPE_NIL: // not worked out yet
+		tree.types[alias] = TYPE_NONE // working on it: meeting it again means it's defined in terms of itself
+		tree.types[alias] = resolve_type(checker, Node_Id(tree.nodes[alias].slots[0]))
+	case TYPE_NONE:
+		type_error(checker, alias, "`%s` is defined in terms of itself", atom_text(tree, tree.nodes[alias].atom))
+		return TYPE_INVALID
+	}
+	return tree.types[alias]
+}
+
+primitive_type :: proc(name: string) -> (Type, bool) {
+	for kind in Type_Kind.Bool ..= Type_Kind.Allocator do if PRIMITIVE_NAMES[kind] == name do return Type(kind), true
+	return TYPE_INVALID, false
+}
+
+// a type written where an expression is expected, like the argument of `new(Point)`: a name or a type
+resolve_type_argument :: proc(checker: ^Checker, argument: Node_Id) -> Type {
+	tree := checker.tree
+	node := tree.nodes[argument]
+	if node.kind == .Identifier {
+		name := atom_text(tree, node.atom)
+		type := TYPE_INVALID
+		if symbol, found := lookup(checker, name); found && symbol.kind == .Type_Name {
+			type = named_type(checker, symbol)
+		} else if name == "nil" && found {
+			type = TYPE_NIL // `case nil:` in a union switch
+		} else if primitive, is_primitive := primitive_type(name); is_primitive {
+			type = primitive
+		} else {
+			unknown_type(checker, argument, name)
+		}
+		tree.types[argument] = type
+		return type
+	}
+	if node.kind in TYPE_ARGUMENT do return resolve_type(checker, argument)
+	type_error(checker, argument, "expected a type here")
+	return TYPE_INVALID
+}
+
+// what the types declared at file scope are made of
+check_type_declaration :: proc(checker: ^Checker, declaration: Node_Id) {
+	tree := checker.tree
+	node := tree.nodes[declaration]
+	type := tree.types[declaration]
+	#partial switch node.kind {
+	case .StructDeclaration:
+		for field in list_items(tree, node.slots[0]) {
+			tree.types[field] = resolve_type(checker, Node_Id(tree.nodes[field].slots[0]))
+			check_unique_member(checker, type, field)
+		}
+	case .UnionDeclaration:
+		variants := list_items(tree, node.slots[0])
+		for variant, index in variants {
+			resolved := resolve_type(checker, variant)
+			for earlier in variants[:index] do if tree.types[earlier] == resolved && resolved != TYPE_INVALID {
+				type_error(checker, variant, "`%s` is listed twice in `%s`", type_text(tree, resolved), type_name(tree, type))
+			}
+		}
+	case .EnumDeclaration:
+		for member in list_items(tree, node.slots[0]) {
+			tree.types[member] = type
+			check_unique_member(checker, type, member)
+			if value := Node_Id(tree.nodes[member].slots[0]); value != 0 {
+				if _, ok := constant_integer(checker, value); !ok do type_error(checker, value, "an enum value must be a constant integer")
+			}
+		}
+	case .BitSetDeclaration:
+		element := resolve_type(checker, Node_Id(node.slots[0]))
+		if element != TYPE_INVALID && type_kind(tree, element) != .Enum {
+			type_error(checker, Node_Id(node.slots[0]), "a `bit_set` holds the members of an enum, not %s", phrase(checker, element))
+			element = TYPE_INVALID
+		}
+		tree.type_entries[type].element = element
+	case .DistinctDeclaration:
+		tree.type_entries[type].element = resolve_type(checker, Node_Id(node.slots[0]))
+	}
+}
+
+// a field or member name may be used once in its struct or enum
+check_unique_member :: proc(checker: ^Checker, type: Type, member: Node_Id) {
+	tree := checker.tree
+	name := atom_text(tree, tree.nodes[member].atom)
+	for earlier in type_members(tree, type) {
+		if earlier == member do return
+		if atom_text(tree, tree.nodes[earlier].atom) == name {
+			report(checker, .Duplicate_Name, member, name)
+			return
+		}
+	}
+}
+
+// the value of an expression made of integer literals, named constants and operators
+constant_integer :: proc(checker: ^Checker, expression: Node_Id, depth := 0) -> (value: i64, ok: bool) {
+	tree := checker.tree
+	node := tree.nodes[expression]
+	if depth > 32 do return 0, false
+	#partial switch node.kind {
+	case .IntegerLiteral:
+		return parse_integer(atom_text(tree, node.atom))
+	case .Identifier:
+		name := atom_text(tree, node.atom)
+		if name == "true" || name == "false" do return name == "true" ? 1 : 0, true
+		symbol, found := lookup(checker, name)
+		if !found || symbol.kind != .Constant || symbol.node == 0 do return 0, false
+		return constant_integer(checker, Node_Id(tree.nodes[symbol.node].slots[0]), depth + 1)
+	case .Negate:
+		operand := constant_integer(checker, Node_Id(node.slots[0]), depth + 1) or_return
+		return -operand, true
+	case .Not:
+		operand := constant_integer(checker, Node_Id(node.slots[0]), depth + 1) or_return
+		return operand == 0 ? 1 : 0, true
+	case .Equal, .NotEqual, .Less, .LessEqual, .Greater, .GreaterEqual, .And, .Or:
+		left := constant_integer(checker, Node_Id(node.slots[0]), depth + 1) or_return
+		right := constant_integer(checker, Node_Id(node.slots[1]), depth + 1) or_return
+		result: bool
+		#partial switch node.kind {
+		case .Equal:        result = left == right
+		case .NotEqual:     result = left != right
+		case .Less:         result = left < right
+		case .LessEqual:    result = left <= right
+		case .Greater:      result = left > right
+		case .GreaterEqual: result = left >= right
+		case .And:          result = left != 0 && right != 0
+		case .Or:           result = left != 0 || right != 0
+		}
+		return result ? 1 : 0, true
+	case .Add, .Subtract, .Multiply, .Divide, .Remainder, .ShiftLeft, .ShiftRight, .BitAnd, .BitOr, .BitXor:
+		left := constant_integer(checker, Node_Id(node.slots[0]), depth + 1) or_return
+		right := constant_integer(checker, Node_Id(node.slots[1]), depth + 1) or_return
+		#partial switch node.kind {
+		case .Add:        return left + right, true
+		case .Subtract:   return left - right, true
+		case .Multiply:   return left * right, true
+		case .Divide:     return right != 0 ? left / right : 0, right != 0
+		case .Remainder:  return right != 0 ? left % right : 0, right != 0
+		case .ShiftLeft:  return left << uint(right & 63), true
+		case .ShiftRight: return left >> uint(right & 63), true
+		case .BitAnd:     return left & right, true
+		case .BitOr:      return left | right, true
+		case .BitXor:     return left ~ right, true
+		}
+	}
+	return 0, false
+}
+
+// ---- declarations ----
+
+check_constant :: proc(checker: ^Checker, scope_start: int, declaration: Node_Id) {
+	tree := checker.tree
+	node := tree.nodes[declaration]
+	type := check_value(checker, Node_Id(node.slots[0]))
+	tree.types[declaration] = type
+	declare(checker, scope_start, atom_text(tree, node.atom), .Constant, declaration, type)
+}
+
+// `x := value` and `x: type = value`; the new name exists after its value, so `x := x` is the outer x
+check_variable :: proc(checker: ^Checker, scope_start: int, declaration: Node_Id) {
+	tree := checker.tree
+	node := tree.nodes[declaration]
+	type: Type
+	if node.kind == .TypedVariable {
+		type = resolve_type(checker, Node_Id(node.slots[0]))
+		if value := Node_Id(node.slots[1]); value != 0 {
+			have := check_value(checker, value, type)
+			if !assignable(checker, type, value, have) {
+				mismatch := type_error(checker, value, "mismatched types")
+				mismatch.label = mismatch_label(checker, type, have)
+				mismatch.help = note(checker, "`%s` is declared as %s", atom_text(tree, node.atom), phrase(checker, type))
+			}
+		}
+	} else {
+		type = check_value(checker, Node_Id(node.slots[0]))
+		if type == TYPE_NIL {
+			type_error(checker, Node_Id(node.slots[0]), "`nil` has no type of its own: write the type, like `p: ^int`")
+			type = TYPE_INVALID
+		}
+	}
+	tree.types[declaration] = type
+	declare(checker, scope_start, atom_text(tree, node.atom), .Variable, declaration, type)
 }
 
 // the parameter and result types, before any body: calls can come before the declaration
@@ -175,10 +474,19 @@ check_signature :: proc(checker: ^Checker, procedure: Node_Id) {
 		tree.types[parameter] = resolve_type(checker, Node_Id(tree.nodes[parameter].slots[0]))
 	}
 	result := Node_Id(node.slots[2])
-	tree.types[procedure] = result != 0 ? resolve_type(checker, result) : .None
+	tree.types[procedure] = result != 0 ? resolve_type(checker, result) : TYPE_NONE
 	if atom_text(tree, node.atom) == "main" && (len(parameters) > 0 || result != 0) {
 		type_error(checker, result != 0 ? result : parameters[0], "`main` can't take parameters or return a value")
 	}
+}
+
+// a procedure used as a value: `proc(int) -> int`
+procedure_value_type :: proc(checker: ^Checker, procedure: Node_Id) -> Type {
+	tree := checker.tree
+	parameters := list_items(tree, tree.nodes[procedure].slots[0])
+	types := make([]Type, len(parameters), checker.temporary)
+	for parameter, index in parameters do types[index] = tree.types[parameter]
+	return procedure_type(tree, types, tree.types[procedure])
 }
 
 check_procedure :: proc(checker: ^Checker, procedure: Node_Id) {
@@ -187,26 +495,41 @@ check_procedure :: proc(checker: ^Checker, procedure: Node_Id) {
 	scope_start := len(checker.symbols)
 	defer resize(&checker.symbols, scope_start)
 	checker.procedure, checker.result = procedure, tree.types[procedure]
+	checker.loops, checker.breakables = 0, 0
 	for parameter in list_items(tree, node.slots[0]) {
 		declare(checker, scope_start, atom_text(tree, tree.nodes[parameter].atom), .Variable, parameter, tree.types[parameter])
 	}
+	if .Foreign in node.flags do return // its body is in a C library
 	body := Node_Id(node.slots[1])
 	check_block(checker, body)
-	if checker.result != .None && checker.result != .Invalid && !block_returns(tree, body) {
-		type_error(checker, Node_Id(node.slots[2]), "`%s` must return %s on every path", atom_text(tree, node.atom), a(checker.result))
+	if checker.result != TYPE_NONE && checker.result != TYPE_INVALID && !block_returns(tree, body) {
+		type_error(checker, Node_Id(node.slots[2]), "`%s` must return %s on every path", atom_text(tree, node.atom), phrase(checker, checker.result))
 	}
 }
 
-// whether a block always ends in a return: its last statement is one, or an if whose branches both do
+// whether a block always ends in a return: its last statement is one, an if whose branches both do,
+// or a switch with a default whose cases all do
 block_returns :: proc(tree: ^Tree, block: Node_Id) -> bool {
-	statements := list_items(tree, tree.nodes[block].slots[0])
+	return statements_return(tree, list_items(tree, tree.nodes[block].slots[0]))
+}
+
+statements_return :: proc(tree: ^Tree, statements: []Node_Id) -> bool {
 	if len(statements) == 0 do return false
-	last := tree.nodes[statements[len(statements) - 1]]
+	last := tree.nodes[unwrap(tree, statements[len(statements) - 1])]
 	#partial switch last.kind {
 	case .Return:
 		return true
+	case .NoBoundsCheck:
+		return block_returns(tree, Node_Id(last.slots[0]))
 	case .If:
 		return last.slots[2] != 0 && block_returns(tree, Node_Id(last.slots[1])) && block_returns(tree, Node_Id(last.slots[2]))
+	case .Switch, .TypeSwitch:
+		has_default := false
+		for case_node in list_items(tree, last.slots[1]) {
+			if len(list_items(tree, tree.nodes[case_node].slots[0])) == 0 do has_default = true
+			if !statements_return(tree, list_items(tree, tree.nodes[case_node].slots[1])) do return false
+		}
+		return has_default
 	}
 	return false
 }
@@ -214,59 +537,250 @@ block_returns :: proc(tree: ^Tree, block: Node_Id) -> bool {
 // ---- statements ----
 
 check_block :: proc(checker: ^Checker, block: Node_Id) {
-	tree := checker.tree
+	check_statements(checker, list_items(checker.tree, checker.tree.nodes[block].slots[0]))
+}
+
+// a scope of its own for the statements of a block or a `case`; `binding` is a name that's declared first
+check_statements :: proc(checker: ^Checker, statements: []Node_Id, binding := "", binding_type := TYPE_INVALID, binding_node := Node_Id(0)) {
 	scope_start := len(checker.symbols)
 	defer resize(&checker.symbols, scope_start)
-	for statement in list_items(tree, tree.nodes[block].slots[0]) {
-		node := tree.nodes[statement]
-		#partial switch node.kind {
-		case .VariableDeclaration:
-			// `x := x` refers to the outer x: the new one exists after its value
-			type := check_value(checker, Node_Id(node.slots[0]))
-			tree.types[statement] = type
-			declare(checker, scope_start, atom_text(tree, node.atom), .Variable, statement, type)
-		case .Assignment:
-			check_assignment(checker, statement)
-		case .If:
-			expect_bool(checker, Node_Id(node.slots[0]), "an `if` condition")
-			check_block(checker, Node_Id(node.slots[1]))
-			if node.slots[2] != 0 do check_block(checker, Node_Id(node.slots[2]))
-		case .While:
-			expect_bool(checker, Node_Id(node.slots[0]), "a `while` condition")
-			check_block(checker, Node_Id(node.slots[1]))
-		case .Return:
-			check_return(checker, statement)
-		case .ExpressionStatement:
-			check_expression(checker, Node_Id(node.slots[0]))
+	if binding != "" do declare(checker, scope_start, binding, .Variable, binding_node, binding_type)
+	for statement in statements do check_statement(checker, scope_start, statement)
+}
+
+check_statement :: proc(checker: ^Checker, scope_start: int, statement: Node_Id) {
+	tree := checker.tree
+	node := tree.nodes[statement]
+	first, second := Node_Id(node.slots[0]), Node_Id(node.slots[1])
+	#partial switch node.kind {
+	case .Directive:
+		check_directive(checker, statement)
+		if second != 0 do check_statement(checker, scope_start, second)
+	case .VariableDeclaration, .TypedVariable:
+		check_variable(checker, scope_start, statement)
+	case .NoBoundsCheck:
+		check_block(checker, first)
+	case .Assignment:
+		check_assignment(checker, statement)
+	case .AddAssignment, .SubtractAssignment, .MultiplyAssignment, .DivideAssignment:
+		check_compound_assignment(checker, statement)
+	case .If:
+		expect_bool(checker, first, "an `if` condition")
+		check_block(checker, second)
+		if node.slots[2] != 0 do check_block(checker, Node_Id(node.slots[2]))
+	case .While:
+		expect_bool(checker, first, "a `while` condition")
+		check_loop_body(checker, second)
+	case .ForRange, .ForRangeInclusive:
+		check_range_loop(checker, statement)
+	case .ForEach:
+		check_each_loop(checker, statement)
+	case .Switch:
+		check_switch(checker, statement)
+	case .TypeSwitch:
+		check_type_switch(checker, statement)
+	case .Break:
+		if checker.breakables == 0 do type_error(checker, statement, "`break` needs a loop or a `switch` around it")
+	case .Continue:
+		if checker.loops == 0 do type_error(checker, statement, "`continue` needs a loop around it")
+	case .Defer:
+		#partial switch tree.nodes[first].kind {
+		case .Assignment, .AddAssignment, .SubtractAssignment, .MultiplyAssignment, .DivideAssignment, .ExpressionStatement, .Unparsed:
+			check_statement(checker, scope_start, first)
+		case:
+			type_error(checker, first, "`defer` takes a call or an assignment")
 		}
+	case .Return:
+		check_return(checker, statement)
+	case .ExpressionStatement:
+		check_expression(checker, first)
 	}
+}
+
+check_loop_body :: proc(checker: ^Checker, body: Node_Id) {
+	checker.loops += 1
+	checker.breakables += 1
+	check_block(checker, body)
+	checker.loops -= 1
+	checker.breakables -= 1
+}
+
+// `for i in 0..<n`: both ends are the same integer type, and `i` has it
+check_range_loop :: proc(checker: ^Checker, loop: Node_Id) {
+	tree := checker.tree
+	node := tree.nodes[loop]
+	from, to := Node_Id(node.slots[0]), Node_Id(node.slots[1])
+	type, end_type := check_operands(checker, from, to, TYPE_INVALID)
+	if !compatible(type, end_type) {
+		type_error(checker, to, "a range needs two integers of the same type, got %s and %s", phrase(checker, type), phrase(checker, end_type))
+	} else if !is_integer(underlying_kind(tree, type)) && type != TYPE_INVALID {
+		type_error(checker, from, "a range goes over integers, not %s", phrase(checker, type))
+		type = TYPE_INVALID
+	}
+	tree.types[loop] = type
+	scope_start := len(checker.symbols)
+	defer resize(&checker.symbols, scope_start)
+	declare(checker, scope_start, atom_text(tree, node.atom), .Variable, loop, type)
+	check_loop_body(checker, Node_Id(node.slots[2]))
+}
+
+// `for x in array`: x is a copy of each element
+check_each_loop :: proc(checker: ^Checker, loop: Node_Id) {
+	tree := checker.tree
+	node := tree.nodes[loop]
+	collection := check_value(checker, Node_Id(node.slots[0]))
+	element := TYPE_INVALID
+	#partial switch underlying_kind(tree, collection) {
+	case .Array, .Slice, .Dynamic_Array:
+		element = type_element(tree, underlying(tree, collection))
+	case .String:
+		element = Type(Type_Kind.U8)
+	case .Soa_Array:
+		type_error(checker, Node_Id(node.slots[0]), "an `#soa` array is looped over by index: `for i in 0..<len(points)`")
+	case .Invalid:
+	case:
+		type_error(checker, Node_Id(node.slots[0]), "can't loop over %s: use an array, a slice, a dynamic array or a range", phrase(checker, collection))
+	}
+	tree.types[loop] = element
+	scope_start := len(checker.symbols)
+	defer resize(&checker.symbols, scope_start)
+	declare(checker, scope_start, atom_text(tree, node.atom), .Variable, loop, element)
+	check_loop_body(checker, Node_Id(node.slots[1]))
+}
+
+check_switch :: proc(checker: ^Checker, statement: Node_Id) {
+	tree := checker.tree
+	node := tree.nodes[statement]
+	subject := check_value(checker, Node_Id(node.slots[0]))
+	kind := underlying_kind(tree, subject)
+	if !is_integer(kind) && kind != .Enum && kind != .Bool && kind != .Invalid {
+		type_error(checker, Node_Id(node.slots[0]), "a `switch` goes over an integer, a bool or an enum, not %s", phrase(checker, subject))
+	}
+	checker.breakables += 1
+	defer checker.breakables -= 1
+	for case_node in list_items(tree, node.slots[1]) {
+		for value in list_items(tree, tree.nodes[case_node].slots[0]) {
+			have := check_value(checker, value, subject)
+			if !assignable(checker, subject, value, have) {
+				type_error(checker, value, "this `case` is %s, but the `switch` is on %s", phrase(checker, have), phrase(checker, subject))
+			} else if !is_constant(checker, value) {
+				type_error(checker, value, "a `case` value must be a constant")
+			}
+		}
+		check_statements(checker, list_items(tree, tree.nodes[case_node].slots[1]))
+	}
+}
+
+// `switch shape in union_value`: each case names a variant, and `shape` has that type inside it
+check_type_switch :: proc(checker: ^Checker, statement: Node_Id) {
+	tree := checker.tree
+	node := tree.nodes[statement]
+	subject := check_value(checker, Node_Id(node.slots[0]))
+	if type_kind(tree, subject) != .Union && subject != TYPE_INVALID {
+		type_error(checker, Node_Id(node.slots[0]), "this `switch` goes over the variants of a union, not %s", phrase(checker, subject))
+		subject = TYPE_INVALID
+	}
+	checker.breakables += 1
+	defer checker.breakables -= 1
+	for case_node in list_items(tree, node.slots[1]) {
+		values := list_items(tree, tree.nodes[case_node].slots[0])
+		binding := subject
+		for value in values {
+			variant := resolve_type_argument(checker, value)
+			if subject != TYPE_INVALID && variant != TYPE_INVALID && variant != TYPE_NIL && variant_tag(tree, subject, variant) == 0 {
+				type_error(checker, value, "%s is not one of the variants of `%s`", phrase(checker, variant), type_name(tree, subject))
+			}
+			if len(values) == 1 && variant != TYPE_NIL do binding = variant
+		}
+		tree.types[case_node] = binding
+		check_statements(checker, list_items(tree, tree.nodes[case_node].slots[1]), atom_text(tree, node.atom), binding, case_node)
+	}
+}
+
+// a place something can be stored in: a variable, an element, a field, what a pointer points to
+is_place :: proc(checker: ^Checker, expression: Node_Id) -> bool {
+	tree := checker.tree
+	node := tree.nodes[expression]
+	#partial switch node.kind {
+	case .Identifier:
+		symbol, found := lookup(checker, atom_text(tree, node.atom))
+		return found && symbol.kind == .Variable
+	case .Dereference:
+		return true
+	case .Index:
+		base := Node_Id(node.slots[0])
+		return underlying_kind(tree, tree.types[base]) != .Array || is_place(checker, base)
+	case .Selector:
+		base := Node_Id(node.slots[0])
+		return underlying_kind(tree, tree.types[base]) == .Pointer || is_place(checker, base)
+	}
+	return false
+}
+
+// the type of what's assigned to
+check_target :: proc(checker: ^Checker, target: Node_Id) -> Type {
+	tree := checker.tree
+	node := tree.nodes[target]
+	if node.kind == .Identifier {
+		name := atom_text(tree, node.atom)
+		symbol, found := lookup(checker, name)
+		switch {
+		case !found:
+			undefined_name(checker, target, name)
+		case symbol.kind == .Constant:
+			type_error(checker, target, "`%s` is a constant, it can't be assigned to", name)
+		case symbol.kind != .Variable:
+			kinds := [Symbol_Kind]string{.Package = "package", .Procedure = "procedure", .Variable = "variable", .Constant = "constant", .Type_Name = "type"}
+			type_error(checker, target, "`%s` is a %s, only a variable can be assigned to", name, kinds[symbol.kind])
+		case:
+			tree.types[target] = symbol.type
+			return symbol.type
+		}
+		return TYPE_INVALID
+	}
+	type := check_expression(checker, target)
+	if type != TYPE_INVALID && !is_place(checker, target) {
+		type_error(checker, target, "only a variable, an element or a field can be assigned to")
+		return TYPE_INVALID
+	}
+	return type
 }
 
 check_assignment :: proc(checker: ^Checker, statement: Node_Id) {
 	tree := checker.tree
 	node := tree.nodes[statement]
 	target, value := Node_Id(node.slots[0]), Node_Id(node.slots[1])
-	value_type := check_value(checker, value)
-	target_node := tree.nodes[target]
-	if target_node.kind != .Identifier {
-		type_error(checker, target, "only a variable can be assigned to")
-		return
+	want := check_target(checker, target)
+	have := check_value(checker, value, want)
+	if !assignable(checker, want, value, have) {
+		mismatch := type_error(checker, value, "mismatched types")
+		mismatch.label = mismatch_label(checker, want, have)
+		mismatch.help = note(checker, "%s is %s", describe_place(checker, target), phrase(checker, want))
 	}
-	name := atom_text(tree, target_node.atom)
-	symbol, found := lookup(checker, name)
-	switch {
-	case !found:
-		report(checker, .Undefined_Name, target, name)
-	case symbol.kind == .Constant:
-		type_error(checker, target, "`%s` is a constant, it can't be assigned to", name)
-	case symbol.kind != .Variable:
-		type_error(checker, target, "`%s` is a %s, only a variable can be assigned to", name, symbol.kind == .Procedure ? "procedure" : "package")
-	case:
-		tree.types[target] = symbol.type
-		if !compatible(symbol.type, value_type) {
-			type_error(checker, value, "`%s` is %s, it can't be given %s", name, a(symbol.type), a(value_type))
-		}
-	}
+}
+
+// "`x`" for a variable, "this" for anything else
+describe_place :: proc(checker: ^Checker, target: Node_Id) -> string {
+	name := callee_name(checker.tree, target)
+	return name == "this" ? "it" : strings.concatenate({"`", name, "`"}, context.temp_allocator)
+}
+
+// `x += 1`: the same as `x = x + 1`
+check_compound_assignment :: proc(checker: ^Checker, statement: Node_Id) {
+	tree := checker.tree
+	node := tree.nodes[statement]
+	target, value := Node_Id(node.slots[0]), Node_Id(node.slots[1])
+	want := check_target(checker, target)
+	have := check_value(checker, value, want)
+	operation := COMPOUND_OPERATORS[node.kind]
+	arithmetic_type(checker, statement, operation, want, have)
+}
+
+COMPOUND_OPERATORS := #partial [Node_Kind]Node_Kind {
+	.AddAssignment      = .Add,
+	.SubtractAssignment = .Subtract,
+	.MultiplyAssignment = .Multiply,
+	.DivideAssignment   = .Divide,
 }
 
 check_return :: proc(checker: ^Checker, statement: Node_Id) {
@@ -274,216 +788,54 @@ check_return :: proc(checker: ^Checker, statement: Node_Id) {
 	value := Node_Id(tree.nodes[statement].slots[0])
 	name := atom_text(tree, tree.nodes[checker.procedure].atom)
 	switch {
-	case value != 0 && checker.result == .None:
+	case value != 0 && checker.result == TYPE_NONE:
 		check_value(checker, value)
-		type_error(checker, value, "`%s` doesn't return a value", name)
+		diagnostic := type_error(checker, value, "`%s` doesn't return a value", name)
+		diagnostic.label = "unexpected value"
+		diagnostic.help = note(checker, "give `%s` a result type, like `-> int`, or return nothing", name)
 	case value != 0:
-		if type := check_value(checker, value); !compatible(checker.result, type) {
-			type_error(checker, value, "`%s` returns %s, not %s", name, a(checker.result), a(type))
+		if have := check_value(checker, value, checker.result); !assignable(checker, checker.result, value, have) {
+			mismatch := type_error(checker, value, "mismatched types")
+			mismatch.label = mismatch_label(checker, checker.result, have)
+			mismatch.help = note(checker, "`%s` returns %s", name, phrase(checker, checker.result))
 		}
-	case checker.result != .None && checker.result != .Invalid:
-		type_error(checker, statement, "`%s` must return %s", name, a(checker.result))
+	case checker.result != TYPE_NONE && checker.result != TYPE_INVALID:
+		type_error(checker, statement, "`%s` must return %s", name, phrase(checker, checker.result)).label = note(checker, "returns nothing, expected %s", phrase(checker, checker.result))
 	}
 }
 
 expect_bool :: proc(checker: ^Checker, condition: Node_Id, what: string) {
-	if type := check_value(checker, condition); !compatible(.Bool, type) {
-		type_error(checker, condition, "%s must be a bool, not %s", what, a(type))
+	if type := check_value(checker, condition); !compatible(TYPE_BOOL, type) {
+		mismatch := type_error(checker, condition, "mismatched types")
+		mismatch.label = mismatch_label(checker, TYPE_BOOL, type)
+		mismatch.help = note(checker, "%s must be a `bool`", what)
 	}
 }
 
 // an invalid type was already reported: accepting it everywhere keeps one mistake to one error
 compatible :: proc(want, have: Type) -> bool {
-	return want == have || want == .Invalid || have == .Invalid
+	return want == have || want == TYPE_INVALID || have == TYPE_INVALID
 }
 
-// ---- expressions ----
-
-// an expression whose value is used: an initializer, an argument, an operand
-check_value :: proc(checker: ^Checker, expression: Node_Id) -> Type {
-	type := check_expression(checker, expression)
-	if type == .None {
-		report(checker, .No_Value, expression, callee_name(checker.tree, Node_Id(checker.tree.nodes[expression].slots[0])))
-		return .Invalid
-	}
-	return type
-}
-
-// any expression; a call to a procedure without a result gives None
-check_expression :: proc(checker: ^Checker, expression: Node_Id) -> Type {
-	type := expression_type(checker, expression)
-	checker.tree.types[expression] = type
-	return type
-}
-
-@(private = "file")
-expression_type :: proc(checker: ^Checker, expression: Node_Id) -> Type {
+// Whether a value of type `have` can be stored where `want` is expected. Besides the same type, `nil` goes
+// in pointers, procedures and unions, and a union takes any of its variants: that conversion is recorded
+// on the expression for the backend (tree.targets)
+assignable :: proc(checker: ^Checker, want: Type, expression: Node_Id, have: Type) -> bool {
 	tree := checker.tree
-	node := tree.nodes[expression]
-	#partial switch node.kind {
-	case .IntegerLiteral:
-		text := atom_text(tree, node.atom)
-		if value, ok := strconv.parse_i64(text); !ok || value > 2147483647 {
-			type_error(checker, expression, "`%s` is too big: an int goes up to 2147483647", text)
+	if compatible(want, have) do return true
+	#partial switch type_kind(tree, want) {
+	case .Pointer, .Procedure:
+		return have == TYPE_NIL
+	case .Slice, .Dynamic_Array: // nil is the empty one
+		if have == TYPE_NIL {
+			tree.targets[expression] = want
+			return true
 		}
-		return .Int
-	case .StringLiteral:
-		return .String
-	case .Identifier:
-		name := atom_text(tree, node.atom)
-		symbol, found := lookup(checker, name)
-		switch {
-		case !found:                       report(checker, .Undefined_Name, expression, name)
-		case symbol.kind == .Procedure:    report(checker, .Not_A_Value, expression, name, "a procedure")
-		case symbol.kind == .Package:      report(checker, .Not_A_Value, expression, name, "a package")
-		case:                              return symbol.type
+	case .Union:
+		if have == TYPE_NIL || variant_tag(tree, want, have) != 0 {
+			tree.targets[expression] = want
+			return true
 		}
-		return .Invalid
-	case .Selector:
-		if member, ok := check_selector(checker, expression); ok && member != nil {
-			report(checker, .Not_A_Value, expression, selector_name(tree, expression), "a procedure")
-		}
-		return .Invalid
-	case .FunctionCall:
-		return check_call(checker, expression)
-	case .Negate:
-		if operand := check_value(checker, Node_Id(node.slots[0])); !compatible(.Int, operand) {
-			type_error(checker, expression, "negating needs an int, not %s", a(operand))
-		}
-		return .Int
-	case .Not:
-		if operand := check_value(checker, Node_Id(node.slots[0])); !compatible(.Bool, operand) {
-			type_error(checker, expression, "`not` needs a bool, not %s", a(operand))
-		}
-		return .Bool
 	}
-	if node.kind in BINARY do return binary_type(checker, expression)
-	return .Invalid
-}
-
-@(private = "file")
-binary_type :: proc(checker: ^Checker, expression: Node_Id) -> Type {
-	node := checker.tree.nodes[expression]
-	left := check_value(checker, Node_Id(node.slots[0]))
-	right := check_value(checker, Node_Id(node.slots[1]))
-	// in words, not symbols: every syntax spells the operators its own way
-	operation: string
-	operands, result: Type
-	#partial switch node.kind {
-	case .Add:       operation, operands, result = "adding", .Int, .Int
-	case .Subtract:  operation, operands, result = "subtracting", .Int, .Int
-	case .Multiply:  operation, operands, result = "multiplying", .Int, .Int
-	case .Divide:    operation, operands, result = "dividing", .Int, .Int
-	case .Remainder: operation, operands, result = "taking a remainder", .Int, .Int
-	case .Less, .LessEqual, .Greater, .GreaterEqual:
-		operation, operands, result = "comparing order", .Int, .Bool
-	case .And:       operation, operands, result = "`and`", .Bool, .Bool
-	case .Or:        operation, operands, result = "`or`", .Bool, .Bool
-	case .Equal, .NotEqual:
-		// any type, as long as both sides have the same one
-		if !compatible(left, right) do type_error(checker, expression, "comparing needs two values of the same type, got %s and %s", a(left), a(right))
-		return .Bool
-	}
-	if !compatible(operands, left) || !compatible(operands, right) {
-		type_error(checker, expression, "%s needs two %ss, got %s and %s", operation, TYPE_NAMES[operands], a(left), a(right))
-	}
-	return result
-}
-
-// reports what's wrong with the call; returns what it gives
-check_call :: proc(checker: ^Checker, call: Node_Id) -> Type {
-	tree := checker.tree
-	node := tree.nodes[call]
-	callee := Node_Id(node.slots[0])
-	arguments := list_items(tree, node.slots[1])
-	argument_types := make([]Type, len(arguments), checker.temporary)
-	for argument, index in arguments do argument_types[index] = check_value(checker, argument)
-
-	callee_node := tree.nodes[callee]
-	#partial switch callee_node.kind {
-	case .Identifier:
-		name := atom_text(tree, callee_node.atom)
-		symbol, found := lookup(checker, name)
-		switch {
-		case !found:
-			report(checker, .Undefined_Name, callee, name)
-		case symbol.kind == .Variable || symbol.kind == .Constant:
-			report(checker, .Not_Callable, callee, name, "a variable")
-		case symbol.kind == .Package:
-			report(checker, .Not_Callable, callee, name, "a package")
-		case:
-			parameters := list_items(tree, tree.nodes[symbol.node].slots[0])
-			if len(arguments) != len(parameters) {
-				diagnostic := report(checker, .Argument_Count, call, name)
-				diagnostic.numbers = {i32(len(parameters)), i32(len(parameters)), i32(len(arguments))}
-			} else {
-				for parameter, index in parameters {
-					want := tree.types[parameter]
-					if !compatible(want, argument_types[index]) {
-						type_error(checker, arguments[index], "argument %d of `%s` must be %s, not %s", index + 1, name, a(want), a(argument_types[index]))
-					}
-				}
-			}
-			return tree.types[symbol.node]
-		}
-		return .Invalid
-	case .Selector:
-		member, ok := check_selector(checker, callee)
-		if !ok || member == nil do return .Invalid
-		if given := i32(len(arguments)); given < member.least || (member.most >= 0 && given > member.most) {
-			diagnostic := report(checker, .Argument_Count, call, selector_name(tree, callee))
-			diagnostic.numbers = {member.least, member.most, given}
-		}
-		return member.result
-	}
-	check_expression(checker, callee)
-	report(checker, .Not_Callable, callee, callee_name(tree, callee), "not a name")
-	return .Invalid
-}
-
-// `fmt.println`: the base must be a package and the member must exist.
-// ok = false when something was reported; member = nil when the package's contents are unknown
-check_selector :: proc(checker: ^Checker, selector: Node_Id) -> (member: ^Package_Member, ok: bool) {
-	tree := checker.tree
-	node := tree.nodes[selector]
-	base := Node_Id(node.slots[0])
-	base_node := tree.nodes[base]
-	if base_node.kind != .Identifier {
-		check_expression(checker, base)
-		report(checker, .Not_A_Package, base, callee_name(tree, base))
-		return nil, false
-	}
-	name := atom_text(tree, base_node.atom)
-	symbol, found := lookup(checker, name)
-	if !found {
-		report(checker, .Undefined_Name, base, name)
-		return nil, false
-	}
-	if symbol.kind != .Package {
-		report(checker, .Not_A_Package, base, name)
-		return nil, false
-	}
-	known := find_package(atom_text(tree, tree.nodes[symbol.node].atom))
-	if known == nil do return nil, true // already reported at the import
-	member_name := atom_text(tree, node.atom)
-	for &candidate in known.members do if candidate.name == member_name do return &candidate, true
-	report(checker, .Unknown_Member, selector, name, member_name)
-	return nil, false
-}
-
-// a short name for an expression, for messages
-callee_name :: proc(tree: ^Tree, expression: Node_Id) -> string {
-	node := tree.nodes[expression]
-	#partial switch node.kind {
-	case .Identifier, .StringLiteral, .IntegerLiteral: return atom_text(tree, node.atom)
-	case .Selector:                                    return selector_name(tree, expression)
-	case .FunctionCall:                                return callee_name(tree, Node_Id(node.slots[0]))
-	}
-	return "this"
-}
-
-selector_name :: proc(tree: ^Tree, selector: Node_Id) -> string {
-	node := tree.nodes[selector]
-	// it ends up in a diagnostic, which lives in the tree
-	return strings.concatenate({callee_name(tree, Node_Id(node.slots[0])), ".", atom_text(tree, node.atom)}, tree_allocator(tree))
+	return false
 }
