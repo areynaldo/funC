@@ -151,7 +151,7 @@ main :: proc() {
     }
     free(count)
     len(5)
-    Number(point)
+    n := Number(point)
     defer count = 2
     defer return
 }`

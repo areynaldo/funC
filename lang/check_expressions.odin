@@ -206,6 +206,10 @@ arithmetic_type :: proc(checker: ^Checker, expression: Node_Id, kind: Node_Kind,
 	case .Equal, .NotEqual:
 		return equality_type(checker, expression, left, right)
 	}
+	if (kind == .Divide || kind == .Remainder) && is_integer(left_kind) {
+		divisor := tree.nodes[Node_Id(tree.nodes[expression].slots[1])]
+		if divisor.kind == .IntegerLiteral && atom_text(tree, divisor.atom) == "0" do type_error(checker, expression, "dividing by zero")
+	}
 	if !ok || left != right {
 		want := ok ? left : logical ? TYPE_BOOL : TYPE_INT
 		type_error(checker, expression, "%s needs two `%s` values, got %s and %s", operation, type_text(tree, want), phrase(checker, left), phrase(checker, right))

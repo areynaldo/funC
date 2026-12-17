@@ -101,7 +101,13 @@ local_variable :: proc(generator: ^Generator, declaration: lang.Node_Id) {
 	line(generator, "{{")
 	generator.indentation += 1
 	if initial := declared_value(generator, declaration); initial != 0 {
-		line(generator, "%s%s = %s;", c_type(generator, type), name, value(generator, initial, true))
+		text := value(generator, initial, true)
+		if mentions(text, name) {
+			// `n := n * 2` reads the n it hides, but in C the new one is in scope from its own name on: the value is worked out first
+			line(generator, "%sfunC_value = %s;", c_type(generator, type), text)
+			text = "funC_value"
+		}
+		line(generator, "%s%s = %s;", c_type(generator, type), name, text)
 	} else {
 		#partial switch lang.underlying_kind(tree, type) {
 		case .Array, .Soa_Array, .Slice, .Dynamic_Array, .Allocator, .Struct, .Union:
@@ -295,4 +301,18 @@ print_value :: proc(generator: ^Generator, argument: lang.Node_Id) -> string {
 	case .Nil:                         return "fputs(\"nil\", stdout);"
 	}
 	return temporary(generator, "fputs(%s, stdout);", text)
+}
+
+// whether `name` stands as a word in generated `text` (a field of the same name counts: the value is then worked out first, which is harmless)
+mentions :: proc(text, name: string) -> bool {
+	is_word :: proc(character: u8) -> bool {
+		return character == '_' || (character >= '0' && character <= '9') || (character | 32 >= 'a' && character | 32 <= 'z')
+	}
+	for start := 0; start + len(name) <= len(text); start += 1 {
+		if text[start:start + len(name)] != name do continue
+		if start > 0 && is_word(text[start - 1]) do continue
+		if start + len(name) < len(text) && is_word(text[start + len(name)]) do continue
+		return true
+	}
+	return false
 }

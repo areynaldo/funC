@@ -107,10 +107,11 @@ Guiding rules:
 - [x] `reserve`, `resize`, `inject_at`, `ordered_remove`, `unordered_remove`, `append` of several values. Builtins are one table (`BUILTINS`: arity, `on_array`) shared by the checker and backends.
 - [ ] `append` of a slice (`append(&a, ..items)`).
 - [x] Directives: one node kind (`#assert(x)` alone, `#name(args) decl` attached), one registry (`DIRECTIVES`, `lang/directives.odin`). See [DESIGN.md](DESIGN.md).
-- [x] `#macro` (lang/macros.odin): procedures expanded by substitution on the tree, hygienic locals, expression and statement forms, nesting. See [DESIGN.md](DESIGN.md).
+- [x] `#macro` (lang/macros.odin): procedures expanded by substitution on the tree. Hygienic: a macro sees the scope it was written in, what it declares gets fresh names, and a backtick (`` `name ``, kind `caller`) reaches the caller's variable on purpose; a free name or a caller local that hides a global the macro uses is an error. Expression and statement forms, nesting. See [DESIGN.md](DESIGN.md).
 - [x] `#meta` (meta/meta.odin): a procedure compiled with the C89 backend and run by tcc at build time; what it prints is parsed as declarations and tagged `#generated("name")`. Cached by the hash of the C. Off unless `meta = on`.
 - [x] `func.project` (lang/project.odin): views offered, extra syntax directories, `meta`, `meta.disable`, `tcc`. Read by the CLI (`--meta` forces metaprograms on) and the LSP (per document, live when the file is edited).
 - [x] `funC expand <file> [<syntax>]`: the program with macros expanded and generated declarations in place.
+- [ ] `#meta` still prints text (Odin declarations): the metaprogram should build code values instead (quote, splice, insert) with no string codegen, the same hygiene as `#macro`.
 - [ ] `#run` in expressions (compile-time values), `#code` quoting for `#meta`, reflection (`#fields`), macro-name lookup at the definition site (needs `Symbol_Id`).
 - [ ] Spans of expanded nodes all point at the call (or the `#meta`); a macro's own mistakes show there. Map them to the macro body with a "in this expansion of" note.
 - [ ] An editor view of the expanded program (a virtual document), and `func.project` per-file narrowing (`#views(...)`).
@@ -128,14 +129,26 @@ Guiding rules:
 - [x] `string` is Odin's: bytes and a length, no 0 at the end. `len`, `s[i]` (a `u8`), `s[a:b]`, `==` `<` and friends, `for b in s`.
 - [x] A syntax names the primitive types its own way (`type.f64 = double`); parsing maps them back.
 - [ ] Strings: runes (`for r in s` over UTF-8), `string` conversions, concatenation.
-- [ ] Native rules in the C, Lisp, Lua, Python and Haskell syntaxes for the newer kinds, where today they print in the tree form.
+- [x] Every built-in syntax spells every kind itself (`test_no_view_falls_back_to_tree_form`); `caller` too, with a backtick everywhere.
 - [ ] Report errors inside an instantiated generic once, not once per instance.
+
+## 6c. Views as data
+
+- [x] Directive spelling per syntax: `directive.macro = '@macro' [newline target]` (Python writes decorators, Rust `#[macro]`).
+- [x] Another spelling of an existing kind, from the syntax file alone: `call.pipe = first ' |> ' function '(' rest*', ' ')' when first call`. `first`/`rest` parts, several `when` guards, `unless imported`, read-only spellings (no `when`). Only kinds that continue an expression can have one. `pipe.syntax` and `method.syntax` are the proof: no core feature behind either.
+- [x] `extends = <syntax>`: start from another syntax's rules, settings, skins, directives and spellings, and say only what differs. Loaded after the ones that stand alone.
+- [x] The tree marks which spelling a node was written in (`Node.spelling`), so a view with a spelling of that name writes it that way again, and any other view ignores the mark.
+- [ ] The mark is lost when the tree is saved as canonical `.func` (it has no annotation form for it) and when a macro expands it.
+- [ ] Report two spellings that read the same text, at load time.
+- [x] GDScript view; `funC.viewAs.gdscript` in the VS Code extension.
+- [ ] Typed variables in every view: the C view prints `auto` for an inferred type, other views drop it. Decide whether inferred types are filled in when printing.
 
 ## 7. Backends
 
 - [x] C89 (`backends/c89/`): prototypes first, file-scope initializers inlined down to constant expressions, a nested scope per local variable (C89 has no declarations after statements), every operation parenthesized, `long` for int, a `{data, length}` struct for strings, printing by type, names that collide with C get a `_`. [examples/fizzbuzz.func](examples/fizzbuzz.func) builds with `-std=c89 -pedantic -Wall -Wextra -Werror` and runs.
 - [x] Tests that build the output as strict C89 with a C compiler when one is on the PATH, run it and compare what it prints (`backends/c89/features_test.odin`).
 - [x] Arrays, slices, `#soa`, unions, literals and generics become structs and generated functions, declared in the order C needs; every local and parameter is `(void)`-ed so `-Werror` never trips on an unused one.
+- [x] The generated C builds with `-std=c89 -pedantic -Wall -Wextra -Werror` whatever the program leaves unused (`funC_keep` mentions every static name), and a local made from the one it hides (`n := n * 2`) reads the old one. Both found by `fuzz_pipeline`.
 - [ ] A small backend interface (`generate(tree, root, diagnostics) -> text`) once there is a second backend.
 
 ## 8. Render output
@@ -171,3 +184,32 @@ Guiding rules:
 
 - [ ] A custom client or VS Code webview for views the LSP can't express (tables, diagrams, widgets).
 - [ ] Plugin isolation (DLL, then maybe wasm), once the pass contract has stopped changing.
+
+## 13. Production readiness
+
+What it takes before real programs depend on it. Most of this is measured, not built.
+
+Done:
+
+- [x] Tests: 73 in `lang`, 15 in `backends/c89` (built and run with a C compiler as strict C89), `meta`, `build`, `lsp`.
+- [x] Fuzzing, all seeded and replayable (`-define:FUZZ_SEED=n -define:FUZZ_ITERATIONS=n`; a failure prints the seed and keeps the input in the temp folder):
+  - `lang/fuzz_test.odin`: every program in every syntax, damaged (bytes, pieces, scraps, word swaps), parsed with and without the memo, checked, printed and parsed again; random noise; nesting thousands deep. Time and memory bounded per input.
+  - `lang/fuzz_syntax_test.odin`: damaged `.syntax` files (including `when`, `unless`, `extends`, `directive.`): refused with a message, never a crash or a hang, and one that still loads can read and write a program.
+  - `backends/c89/fuzz_test.odin`: damaged programs through macros, the checker and the backend; every program that checks must come out as C a compiler takes as strict C89. It found four bugs: a variable made from the one it hides, unused procedures under `-Werror`, `x / 0`, and a value used as a statement.
+- [x] Profiling: `funC profile <file>` times parse, expand, check, C89, print and render, and the printing of every view, with memory use; build with `-define:PROFILE=true` for the zones inside the parser, macro expansion and syntax loading. `budget_test.odin` holds the parser to a number of rule attempts per node in every syntax.
+- [x] The compiler runs in a browser (WebAssembly, two imports), with the playground over every pair of views.
+- [x] A language reference (`docs/REFERENCE.md`) and design notes (`DESIGN.md`).
+
+Left:
+
+- [ ] Run the long fuzz in CI (`FUZZ_ITERATIONS=5000`, several seeds) and keep the inputs that failed as test data (`lang/testdata/`).
+- [ ] Fuzz the LSP: random edit sequences against `didChange`, and the identity matching (`assign_uids`).
+- [ ] Differential testing: run the same program as C and compare with the Odin compiler's output where Odin is installed.
+- [ ] A benchmark that runs in CI and fails on a regression (parse speed, rule attempts per node, memory per node).
+- [ ] Check the wasm build in CI (`odin build web -target:js_wasm32`) and the playground's all-pairs matrix.
+- [ ] A list of what is not supported yet that is in plain words in the error messages (maps, multiple returns, generic structs, `using`): every unsupported feature is a diagnostic, never wrong C. Fuzz for it.
+- [ ] Versioned syntax and `.func` format, with a migration when a kind changes.
+- [ ] Release builds of the CLI, LSP and extension; a stable `func.project` format.
+- [ ] Stack depth: `fuzz_deep_nesting` shows no crash at 5000; set a documented limit and report it as an error.
+- [ ] Fix the failing `test_python_block_ends_with_indentation` (Python `var`).
+- [ ] Reload `func.project` when it changes on disk (the LSP reads it on open).

@@ -24,7 +24,7 @@ profile_command :: proc(path: string) -> bool {
 	syntax := lang.find_syntax_for_path(path)
 	if syntax == nil do syntax = lang.find_syntax("func")
 
-	phases := [?]string{"parse", "expand", "check", "c89", "print (odin)", "render (odin)"}
+	phases := [?]string{"parse", "expand", "check", "c89", "print (odin)", "render (odin)", "print (all views)"}
 	spent: [len(phases)]time.Duration
 	tree: lang.Tree
 	lang.tree_init(&tree)
@@ -67,6 +67,11 @@ profile_command :: proc(path: string) -> bool {
 		started = time.now()
 		lang.render_tree(&tree, odin, program, context.temp_allocator)
 		spent[5] += time.since(started)
+
+		// every view, the ones with other spellings (pipe, method) and the ones that fall back to the tree form too
+		started = time.now()
+		for view in lang.syntaxes do lang.print_tree(&tree, view, program, context.temp_allocator)
+		spent[6] += time.since(started)
 		free_all(context.temp_allocator)
 	}
 	seconds := time.duration_seconds(time.since(whole))
@@ -78,6 +83,7 @@ profile_command :: proc(path: string) -> bool {
 	for name, index in phases {
 		fmt.printfln("%-14s %12v %6.1f%%", name, spent[index] / PROFILE_RUNS, 100 * f64(spent[index]) / f64(max(total, 1)))
 	}
+	fmt.printfln("memory: %d KB for the tree, %d KB reserved", tree.arena.total_used / 1024, tree.arena.total_reserved / 1024)
 	fmt.printfln("parsing speed: %.1f MB/s", f64(len(source)) * PROFILE_RUNS / time.duration_seconds(spent[0]) / 1e6)
 	if report := lang.profile_report(seconds); report != "" {
 		fmt.println()

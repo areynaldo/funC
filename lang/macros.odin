@@ -54,6 +54,7 @@ Expander :: struct {
 // the file with every call of a `#macro` expanded and the macros themselves left out;
 // `root` itself when the file has no macros
 expand_macros :: proc(tree: ^Tree, root: Node_Id, diagnostics: ^[dynamic]Diagnostic) -> Node_Id {
+	zone(.Expand_Macros)
 	if root == 0 do return root
 	scratch := scratch_begin()
 	defer scratch_end(scratch)

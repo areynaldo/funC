@@ -68,6 +68,14 @@ int main(void)
     funC_print_string(alias); putchar('\n');
     return 0;
 }
+
+/* every procedure and variable, so a program may leave some unused */
+void funC_keep(void)
+{
+    (void)hello;
+    (void)greeting;
+    (void)alias;
+}
 `
 
 @(test)

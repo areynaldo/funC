@@ -594,6 +594,10 @@ check_statement :: proc(checker: ^Checker, scope_start: int, statement: Node_Id)
 		check_return(checker, statement)
 	case .ExpressionStatement:
 		check_expression(checker, first)
+		// a value nobody uses: C would warn about it, and it is nearly always a typing mistake
+		if tree.nodes[first].kind != .FunctionCall || (int(first) < len(tree.calls) && tree.calls[first].kind == .Conversion) {
+			type_error(checker, first, "this value is not used: a statement is a call, an assignment or a control statement")
+		}
 	}
 }
 

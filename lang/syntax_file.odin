@@ -843,6 +843,7 @@ load_builtin_syntaxes :: proc "contextless" () {
 
 // nil and the diagnostics (in `allocator`) if the text has errors
 new_syntax :: proc(text: string, allocator := context.temp_allocator) -> (^Syntax, [dynamic]Diagnostic) {
+	zone(.Load_Syntax)
 	syntax := new(Syntax, long_lived_allocator())
 	diagnostics := load_syntax(syntax, text, allocator)
 	if len(diagnostics) > 0 {

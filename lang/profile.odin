@@ -31,6 +31,8 @@ Zone :: enum {
 	Print,
 	Render,
 	Check,
+	Expand_Macros,
+	Load_Syntax,
 }
 
 Zone_Total :: struct {

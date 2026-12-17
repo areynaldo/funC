@@ -128,7 +128,7 @@ test_bounds_check :: proc(t: ^testing.T) {
 		testing.expect_value(t, exit_code, 1)
 		testing.expect(t, strings.contains(errors, "index 3 is out of range 0..<2"), errors)
 	}
-	if errors, exit_code, ok := check_program(t, "    values[:i]", "cut"); ok {
+	if errors, exit_code, ok := check_program(t, "    fmt.println(len(values[:i]))", "cut"); ok {
 		testing.expect_value(t, exit_code, 1)
 		testing.expect(t, strings.contains(errors, "slice 0:3 is out of range"), errors)
 	}
@@ -495,4 +495,21 @@ test_zoo_builds_and_runs :: proc(t: ^testing.T) {
 	testing.expect_value(t, exit_code, 0)
 	got, _ := strings.replace_all(output, "\r\n", "\n", context.temp_allocator)
 	testing.expect_value(t, got, ZOO_OUTPUT)
+}
+
+// `n := n * 2` is the new n made from the old one: in C the new name is in scope from its own declarator on
+@(test)
+test_variable_made_from_the_one_it_hides :: proc(t: ^testing.T) {
+	tree: lang.Tree
+	lang.tree_init(&tree)
+	defer lang.tree_destroy(&tree)
+	source := "package main\nimport \"core:fmt\"\ntwice :: proc(n: int) -> int {\n    n := n * 2\n    return n\n}\nmain :: proc() {\n    fmt.println(twice(4))\n}"
+	root, diagnostics := lang.parse(&tree, lang.find_syntax("odin"), source)
+	lang.check(&tree, root, &diagnostics)
+	c_source := generate(&tree, root, &diagnostics, context.temp_allocator)
+	if !testing.expect_value(t, len(diagnostics), 0) do return
+	if output, _, exit_code, ok := compile_and_run(t, c_source, "shadow"); ok {
+		testing.expect_value(t, exit_code, 0)
+		testing.expect_value(t, strings.trim_space(output), "8")
+	}
 }

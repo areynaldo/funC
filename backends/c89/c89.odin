@@ -59,7 +59,13 @@ Generator :: struct {
 	break_mark:            int, // how many of them a `break` leaves behind, and a `continue`
 	continue_mark:         int,
 	literal_names:        map[lang.Node_Id]string, // the array behind each slice literal
+	kept:                 [dynamic]Kept, // static names a program may never use: `-Werror` would reject them
 	hoisted:              [dynamic]string, // declarations the procedure being written needs at its top: slice literals' storage
+}
+
+Kept :: struct {
+	name:     string,
+	mentions: int, // how many times the declarations themselves name it
 }
 
 // the C source goes to `allocator`
@@ -78,6 +84,7 @@ generate :: proc(tree: ^lang.Tree, root: lang.Node_Id, diagnostics: ^[dynamic]la
 		defined_helpers    = make(map[string]bool, scratch.allocator),
 		defers             = make([dynamic]lang.Node_Id, scratch.allocator),
 		hoisted            = make([dynamic]string, scratch.allocator),
+		kept               = make([dynamic]Kept, scratch.allocator),
 		literal_names      = make(map[lang.Node_Id]string, scratch.allocator),
 		bounds_checks      = true,
 	}
@@ -121,6 +128,7 @@ generate :: proc(tree: ^lang.Tree, root: lang.Node_Id, diagnostics: ^[dynamic]la
 		if is_main(generator, procedure) do continue
 		if !wrote_prototype do write(generator, "\n")
 		write(generator, "%s;\n", signature(generator, procedure))
+		append(&generator.kept, Kept{procedure_name(generator, procedure), 2})
 		wrote_prototype = true
 	}
 	wrote_variable := false
@@ -156,6 +164,13 @@ generate :: proc(tree: ^lang.Tree, root: lang.Node_Id, diagnostics: ^[dynamic]la
 		write(generator, "%s", text[:opening])
 		for declaration in generator.hoisted do write(generator, "    %s\n", declaration)
 		write(generator, "%s", text[opening:])
+	}
+
+	// a static name nothing uses (or that only itself calls) is an error under -Werror: this mentions each one
+	if len(generator.kept) > 0 {
+		write(generator, "\n/* every procedure and variable, so a program may leave some unused */\nvoid funC_keep(void)\n{{\n")
+		for kept in generator.kept do write(generator, "    (void)%s;\n", kept.name)
+		write(generator, "}}\n")
 	}
 
 	// headers last: only now is it known what's used
@@ -245,12 +260,14 @@ file_variable :: proc(generator: ^Generator, declaration: lang.Node_Id) -> bool 
 	value_node := declared_value(generator, declaration)
 	if value_node == 0 {
 		write(generator, "%s%s%s;\n", storage, c_type(generator, type), c_name(generator, node.atom))
+		append(&generator.kept, Kept{c_name(generator, node.atom), 1})
 		return true
 	}
 	// a file-scope initializer must be a constant: names are replaced by what they hold
 	text, ok := constant(generator, value_node, 0, bare = true)
 	if !ok do return false
 	write(generator, "%s%s%s = %s;\n", storage, c_type(generator, type), c_name(generator, node.atom), text)
+	append(&generator.kept, Kept{c_name(generator, node.atom), 1})
 	return true
 }
 
