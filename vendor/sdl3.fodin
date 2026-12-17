@@ -1,0 +1,227 @@
+package sdl3
+
+// SDL 3 for funC: windows, input, events, the 2D renderer, timing and OpenGL contexts. Names are the C names,
+// the way Odin's vendor:sdl3 writes them without the `SDL_` stripped, so SDL's own documentation applies as it is.
+// The header (SDL3/SDL.h) stays the truth: a struct lists the fields the program uses, and a constant says
+// the value funC assumes of a macro or enum member.
+//
+// Not covered: audio, gamepads, the GPU API, file dialogs, properties. Add what a program needs next to these,
+// the same way: `#foreign("SDL3/SDL.h") Name :: proc(...) {}`.
+//
+// To build a program that uses it: a project with `include` (the folder that holds SDL3/SDL.h) and `libs`
+// (where the SDL3 library is). On Windows copy SDL3.dll next to the program.
+
+#link("SDL3")
+
+// ---- types ----
+
+#foreign("SDL3/SDL.h") SDL_Window :: struct {}
+#foreign("SDL3/SDL.h") SDL_Renderer :: struct {}
+#foreign("SDL3/SDL.h") SDL_Texture :: struct {}
+#foreign("SDL3/SDL.h") SDL_Surface :: struct {}
+#foreign("SDL3/SDL.h") SDL_GLContext :: distinct rawptr
+
+#foreign("SDL3/SDL.h") SDL_FRect :: struct {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+}
+
+#foreign("SDL3/SDL.h") SDL_FPoint :: struct {
+    x: f32,
+    y: f32,
+}
+
+#foreign("SDL3/SDL.h") SDL_Rect :: struct {
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+}
+
+#foreign("SDL3/SDL.h") SDL_Color :: struct {
+    r: u8,
+    g: u8,
+    b: u8,
+    a: u8,
+}
+
+// the fields of an event that a program reads: SDL_Event is a union, `type` is the first field of every member
+#foreign("SDL3/SDL.h") SDL_CommonEvent :: struct {
+    type: u32,
+    timestamp: u64,
+}
+
+#foreign("SDL3/SDL.h") SDL_WindowEvent :: struct {
+    type: u32,
+    timestamp: u64,
+    windowID: u32,
+    data1: i32,
+    data2: i32,
+}
+
+#foreign("SDL3/SDL.h") SDL_KeyboardEvent :: struct {
+    type: u32,
+    timestamp: u64,
+    windowID: u32,
+    which: u32,
+    scancode: u32,
+    key: u32,
+    mod: u16,
+    raw: u16,
+    down: bool,
+    repeat: bool,
+}
+
+#foreign("SDL3/SDL.h") SDL_MouseMotionEvent :: struct {
+    type: u32,
+    timestamp: u64,
+    windowID: u32,
+    which: u32,
+    state: u32,
+    x: f32,
+    y: f32,
+    xrel: f32,
+    yrel: f32,
+}
+
+#foreign("SDL3/SDL.h") SDL_MouseButtonEvent :: struct {
+    type: u32,
+    timestamp: u64,
+    windowID: u32,
+    which: u32,
+    button: u8,
+    down: bool,
+    clicks: u8,
+    x: f32,
+    y: f32,
+}
+
+#foreign("SDL3/SDL.h") SDL_MouseWheelEvent :: struct {
+    type: u32,
+    timestamp: u64,
+    windowID: u32,
+    which: u32,
+    x: f32,
+    y: f32,
+}
+
+#foreign("SDL3/SDL.h") SDL_Event :: struct {
+    type: u32,
+    common: SDL_CommonEvent,
+    window: SDL_WindowEvent,
+    key: SDL_KeyboardEvent,
+    motion: SDL_MouseMotionEvent,
+    button: SDL_MouseButtonEvent,
+    wheel: SDL_MouseWheelEvent,
+}
+
+// ---- start and stop ----
+
+#foreign("SDL3/SDL.h") SDL_Init :: proc(flags: u32) -> bool {}
+#foreign("SDL3/SDL.h") SDL_Quit :: proc() {}
+#foreign("SDL3/SDL.h") SDL_GetError :: proc() -> cstring {}
+
+#foreign("SDL3/SDL.h") SDL_INIT_AUDIO :: 0x10
+#foreign("SDL3/SDL.h") SDL_INIT_VIDEO :: 0x20
+#foreign("SDL3/SDL.h") SDL_INIT_JOYSTICK :: 0x200
+#foreign("SDL3/SDL.h") SDL_INIT_GAMEPAD :: 0x2000
+#foreign("SDL3/SDL.h") SDL_INIT_EVENTS :: 0x4000
+
+// ---- windows ----
+
+#foreign("SDL3/SDL.h") SDL_CreateWindow :: proc(title: cstring, w: i32, h: i32, flags: u64) -> ^SDL_Window {}
+#foreign("SDL3/SDL.h") SDL_DestroyWindow :: proc(window: ^SDL_Window) {}
+#foreign("SDL3/SDL.h") SDL_SetWindowTitle :: proc(window: ^SDL_Window, title: cstring) -> bool {}
+#foreign("SDL3/SDL.h") SDL_SetWindowSize :: proc(window: ^SDL_Window, w: i32, h: i32) -> bool {}
+#foreign("SDL3/SDL.h") SDL_GetWindowSize :: proc(window: ^SDL_Window, w: ^i32, h: ^i32) -> bool {}
+#foreign("SDL3/SDL.h") SDL_GetWindowSizeInPixels :: proc(window: ^SDL_Window, w: ^i32, h: ^i32) -> bool {}
+#foreign("SDL3/SDL.h") SDL_ShowWindow :: proc(window: ^SDL_Window) -> bool {}
+#foreign("SDL3/SDL.h") SDL_HideWindow :: proc(window: ^SDL_Window) -> bool {}
+#foreign("SDL3/SDL.h") SDL_SetWindowFullscreen :: proc(window: ^SDL_Window, fullscreen: bool) -> bool {}
+
+#foreign("SDL3/SDL.h") SDL_WINDOW_FULLSCREEN :: 0x1
+#foreign("SDL3/SDL.h") SDL_WINDOW_OPENGL :: 0x2
+#foreign("SDL3/SDL.h") SDL_WINDOW_HIDDEN :: 0x8
+#foreign("SDL3/SDL.h") SDL_WINDOW_BORDERLESS :: 0x10
+#foreign("SDL3/SDL.h") SDL_WINDOW_RESIZABLE :: 0x20
+#foreign("SDL3/SDL.h") SDL_WINDOW_HIGH_PIXEL_DENSITY :: 0x2000
+#foreign("SDL3/SDL.h") SDL_WINDOW_VULKAN :: 0x10000000
+
+// ---- the 2D renderer ----
+
+#foreign("SDL3/SDL.h") SDL_CreateRenderer :: proc(window: ^SDL_Window, name: cstring) -> ^SDL_Renderer {}
+#foreign("SDL3/SDL.h") SDL_DestroyRenderer :: proc(renderer: ^SDL_Renderer) {}
+#foreign("SDL3/SDL.h") SDL_SetRenderDrawColor :: proc(renderer: ^SDL_Renderer, r: u8, g: u8, b: u8, a: u8) -> bool {}
+#foreign("SDL3/SDL.h") SDL_RenderClear :: proc(renderer: ^SDL_Renderer) -> bool {}
+#foreign("SDL3/SDL.h") SDL_RenderPresent :: proc(renderer: ^SDL_Renderer) -> bool {}
+#foreign("SDL3/SDL.h") SDL_RenderPoint :: proc(renderer: ^SDL_Renderer, x: f32, y: f32) -> bool {}
+#foreign("SDL3/SDL.h") SDL_RenderLine :: proc(renderer: ^SDL_Renderer, x1: f32, y1: f32, x2: f32, y2: f32) -> bool {}
+#foreign("SDL3/SDL.h") SDL_RenderRect :: proc(renderer: ^SDL_Renderer, rect: ^SDL_FRect) -> bool {}
+#foreign("SDL3/SDL.h") SDL_RenderFillRect :: proc(renderer: ^SDL_Renderer, rect: ^SDL_FRect) -> bool {}
+#foreign("SDL3/SDL.h") SDL_RenderTexture :: proc(renderer: ^SDL_Renderer, texture: ^SDL_Texture, source: ^SDL_FRect, destination: ^SDL_FRect) -> bool {}
+#foreign("SDL3/SDL.h") SDL_SetRenderVSync :: proc(renderer: ^SDL_Renderer, vsync: i32) -> bool {}
+#foreign("SDL3/SDL.h") SDL_DestroyTexture :: proc(texture: ^SDL_Texture) {}
+
+// ---- events and input ----
+
+#foreign("SDL3/SDL.h") SDL_PollEvent :: proc(event: ^SDL_Event) -> bool {}
+#foreign("SDL3/SDL.h") SDL_WaitEvent :: proc(event: ^SDL_Event) -> bool {}
+#foreign("SDL3/SDL.h") SDL_GetKeyboardState :: proc(count: ^i32) -> ^bool {}
+#foreign("SDL3/SDL.h") SDL_GetMouseState :: proc(x: ^f32, y: ^f32) -> u32 {}
+
+#foreign("SDL3/SDL.h") SDL_EVENT_QUIT :: 0x100
+#foreign("SDL3/SDL.h") SDL_EVENT_WINDOW_RESIZED :: 0x206
+#foreign("SDL3/SDL.h") SDL_EVENT_WINDOW_CLOSE_REQUESTED :: 0x210
+#foreign("SDL3/SDL.h") SDL_EVENT_KEY_DOWN :: 0x300
+#foreign("SDL3/SDL.h") SDL_EVENT_KEY_UP :: 0x301
+#foreign("SDL3/SDL.h") SDL_EVENT_MOUSE_MOTION :: 0x400
+#foreign("SDL3/SDL.h") SDL_EVENT_MOUSE_BUTTON_DOWN :: 0x401
+#foreign("SDL3/SDL.h") SDL_EVENT_MOUSE_BUTTON_UP :: 0x402
+#foreign("SDL3/SDL.h") SDL_EVENT_MOUSE_WHEEL :: 0x403
+
+#foreign("SDL3/SDL.h") SDLK_RETURN :: 0x0d
+#foreign("SDL3/SDL.h") SDLK_ESCAPE :: 0x1b
+#foreign("SDL3/SDL.h") SDLK_SPACE :: 0x20
+#foreign("SDL3/SDL.h") SDLK_A :: 0x61
+#foreign("SDL3/SDL.h") SDLK_D :: 0x64
+#foreign("SDL3/SDL.h") SDLK_S :: 0x73
+#foreign("SDL3/SDL.h") SDLK_W :: 0x77
+#foreign("SDL3/SDL.h") SDLK_RIGHT :: 0x4000004f
+#foreign("SDL3/SDL.h") SDLK_LEFT :: 0x40000050
+#foreign("SDL3/SDL.h") SDLK_DOWN :: 0x40000051
+#foreign("SDL3/SDL.h") SDLK_UP :: 0x40000052
+
+#foreign("SDL3/SDL.h") SDL_BUTTON_LEFT :: 1
+#foreign("SDL3/SDL.h") SDL_BUTTON_MIDDLE :: 2
+#foreign("SDL3/SDL.h") SDL_BUTTON_RIGHT :: 3
+
+// ---- time ----
+
+#foreign("SDL3/SDL.h") SDL_GetTicks :: proc() -> u64 {}
+#foreign("SDL3/SDL.h") SDL_GetTicksNS :: proc() -> u64 {}
+#foreign("SDL3/SDL.h") SDL_GetPerformanceCounter :: proc() -> u64 {}
+#foreign("SDL3/SDL.h") SDL_GetPerformanceFrequency :: proc() -> u64 {}
+#foreign("SDL3/SDL.h") SDL_Delay :: proc(ms: u32) {}
+
+// ---- OpenGL ----
+
+#foreign("SDL3/SDL.h") SDL_GL_CreateContext :: proc(window: ^SDL_Window) -> SDL_GLContext {}
+#foreign("SDL3/SDL.h") SDL_GL_DestroyContext :: proc(context: SDL_GLContext) -> bool {}
+#foreign("SDL3/SDL.h") SDL_GL_MakeCurrent :: proc(window: ^SDL_Window, context: SDL_GLContext) -> bool {}
+#foreign("SDL3/SDL.h") SDL_GL_SwapWindow :: proc(window: ^SDL_Window) -> bool {}
+#foreign("SDL3/SDL.h") SDL_GL_SetSwapInterval :: proc(interval: i32) -> bool {}
+#foreign("SDL3/SDL.h") SDL_GL_SetAttribute :: proc(attribute: i32, value: i32) -> bool {}
+#foreign("SDL3/SDL.h") SDL_GL_GetProcAddress :: proc(name: cstring) -> rawptr {}
+
+#foreign("SDL3/SDL.h") SDL_GL_CONTEXT_MAJOR_VERSION :: 17
+#foreign("SDL3/SDL.h") SDL_GL_CONTEXT_MINOR_VERSION :: 18
+#foreign("SDL3/SDL.h") SDL_GL_CONTEXT_PROFILE_MASK :: 20
+#foreign("SDL3/SDL.h") SDL_GL_CONTEXT_PROFILE_CORE :: 0x1
+#foreign("SDL3/SDL.h") SDL_GL_DOUBLEBUFFER :: 5
+#foreign("SDL3/SDL.h") SDL_GL_DEPTH_SIZE :: 6
+
+// ---- Vulkan ----
+
+#foreign("SDL3/SDL_vulkan.h") SDL_Vulkan_GetInstanceExtensions :: proc(count: ^u32) -> ^cstring {}

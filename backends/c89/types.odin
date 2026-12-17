@@ -26,6 +26,7 @@ C_PRIMITIVES := #partial [lang.Type_Kind]string {
 	.F64     = "double ",
 	.String  = "funC_String ",
 	.CString = "const char *",
+	.RawPtr  = "void *",
 	.Allocator = "funC_Allocator ",
 	.Bit_Set = "unsigned long ", // bit n is the enum member with value n
 }
@@ -47,6 +48,8 @@ c_type :: proc(generator: ^Generator, type: lang.Type) -> string {
 		}
 		return pointer_to(generator, c_type(generator, entry.element))
 	case .Distinct:
+		// a foreign handle (`typedef struct VkInstance_T *VkInstance`) is written by the name the header gives it
+		if .Foreign in generator.tree.nodes[entry.declaration].flags do return temporary(generator, "%s ", c_name(generator, generator.tree.nodes[entry.declaration].atom))
 		return c_type(generator, entry.element)
 	}
 	return C_PRIMITIVES[entry.kind]

@@ -72,3 +72,26 @@ test_foreign_program_builds_and_runs :: proc(t: ^testing.T) {
 	testing.expect_value(t, exit_code, 0)
 	testing.expect_value(t, strings.trim_space(output), "5 5 3 1 9 4")
 }
+
+// a handle is written by the name its header gives it, so `&handle` is `Handle *`, not `void **`; `rawptr` is `void *`
+@(test)
+test_foreign_handles_and_raw_pointers :: proc(t: ^testing.T) {
+	output := generate_from_odin(t, `package main
+#foreign("lib.h") Handle :: distinct rawptr
+#foreign("lib.h") open :: proc(out: ^Handle, data: rawptr) -> i32 {}
+
+main :: proc() {
+    handle: Handle
+    if open(&handle, nil) != 0 {
+        return
+    }
+    if handle == nil {
+        return
+    }
+    mask := 0x20 | 0x10
+}
+`)
+	testing.expect(t, strings.contains(output, "Handle handle"), output)
+	testing.expect(t, strings.contains(output, "open((&handle), 0)"), output)
+	testing.expect(t, !strings.contains(output, "void **"), output)
+}

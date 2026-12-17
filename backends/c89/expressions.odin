@@ -38,7 +38,7 @@ number_literal :: proc(generator: ^Generator, text: string, type: lang.Type, is_
 	case kind == .U32:             return temporary(generator, "%sUL", text)
 	case kind == .I64, kind == .U64:
 		// C89 has no suffix for 64 bits: a big one is made from its two halves
-		value, _ := strconv.parse_u64(text)
+		value, _ := strconv.parse_u64_maybe_prefixed(text)
 		c_integer := c_type_name(generator, type)
 		if value <= 2147483647 do return temporary(generator, "((%s)%dL)", c_integer, value)
 		return temporary(generator, "(((%s)%dUL << 32) | (%s)%dUL)", c_integer, value >> 32, c_integer, value & 0xFFFFFFFF)

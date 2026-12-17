@@ -827,9 +827,17 @@ compatible :: proc(want, have: Type) -> bool {
 assignable :: proc(checker: ^Checker, want: Type, expression: Node_Id, have: Type) -> bool {
 	tree := checker.tree
 	if compatible(want, have) do return true
+	// a handle: `#foreign("vulkan.h") Instance :: distinct rawptr` takes nil like the pointer under it
+	if type_kind(tree, want) == .Distinct && have == TYPE_NIL {
+		#partial switch underlying_kind(tree, want) {
+		case .Pointer, .RawPtr, .CString: return true
+		}
+	}
 	#partial switch type_kind(tree, want) {
-	case .Pointer, .Procedure:
+	case .Pointer, .Procedure, .CString:
 		return have == TYPE_NIL
+	case .RawPtr: // any pointer, the way C converts to `void *`
+		return have == TYPE_NIL || type_kind(tree, have) == .Pointer || type_kind(tree, have) == .CString
 	case .Slice, .Dynamic_Array: // nil is the empty one
 		if have == TYPE_NIL {
 			tree.targets[expression] = want

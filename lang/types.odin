@@ -24,6 +24,7 @@ Type_Kind :: enum u8 {
 	F64,
 	String,
 	CString, // C's `const char *`: what foreign procedures take. A string literal is one where one is asked for
+	RawPtr, // C's `void *`: any pointer fits it, and `nil` does. A conversion takes it back to a typed pointer
 	Allocator, // where memory comes from: the heap, or an arena
 	// from here on a type is made of other types or has a declaration
 	Array,
@@ -52,7 +53,7 @@ TYPE_ALLOCATOR :: Type(Type_Kind.Allocator)
 // the names of the primitive types in source
 PRIMITIVE_NAMES := #partial [Type_Kind]string {
 	.Bool = "bool", .I8 = "i8", .I16 = "i16", .I32 = "i32", .I64 = "i64",
-	.U8 = "u8", .U16 = "u16", .U32 = "u32", .U64 = "u64", .F32 = "f32", .F64 = "f64", .String = "string", .CString = "cstring", .Allocator = "Allocator",
+	.U8 = "u8", .U16 = "u16", .U32 = "u32", .U64 = "u64", .F32 = "f32", .F64 = "f64", .String = "string", .CString = "cstring", .RawPtr = "rawptr", .Allocator = "Allocator",
 }
 
 Type_Entry :: struct {

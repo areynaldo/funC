@@ -54,7 +54,11 @@ Odin's way: a binding is a package written in the language, not a generated blob
 - **`funC build file [-o out]` and `funC run file`** generate C89, find a C compiler (the project's `cc`, else zig, gcc, clang, cc, tcc) and link. A program that calls C is built as GNU C99 (headers are not C89 and `bool` is C99); one that doesn't stays strict C89.
 - **Struct layout** is C's by construction. Foreign structs aren't redefined at all.
 
-Not yet: variadic C functions (raylib's `TextFormat` is bound as the one-integer form), `#packed` and `#align(n)`, callbacks (a procedure value passed to C), pointers to opaque types, `[^]T` multi-pointers, generating a binding from a header, qualified names (`rl.InitWindow`), platform conditions inside a package (`#link` of system libraries lives in the project's `flags`).
+- **Opaque types and handles.** `#foreign("SDL3/SDL.h") SDL_Window :: struct {}` is a C struct the program only points at (`^SDL_Window`). A C handle that is itself a pointer (`typedef struct VkInstance_T *VkInstance`, `SDL_GLContext`, `HWND`) is `#foreign(...) VkInstance :: distinct rawptr`: the generated C writes the header's name, so `&instance` is `VkInstance *`, and the handle takes `nil` and nothing else. `rawptr` is C's `void *`: any pointer converts to it, and a conversion takes it back.
+- **Hexadecimal numbers** (`0x20`) are kept as written in every view, because flags and keycodes are written that way in every header.
+- **What comes with funC**: `vendor:raylib`, `vendor:sdl3` (windows, renderer, events, keyboard and mouse, time, OpenGL contexts), `vendor:opengl` (1.1, what the library exports), `vendor:win32` (time, boxes, cursor and keys, libraries, console), `vendor:vulkan` (instance, physical devices). They are written by hand from the C headers, covering what a small program calls; the list grows the same way, one `#foreign` line per name. System libraries are linked by the project's `flags`, because the names differ per platform (`-lopengl32`, `-lGL`, `-lvulkan-1`).
+
+Not yet: variadic C functions (raylib's `TextFormat` is bound as the one-integer form), `#packed` and `#align(n)`, callbacks (a procedure value passed to C: window procedures, GL and Vulkan loaders, SDL callbacks), `[^]T` multi-pointers, generating a binding from a header, qualified names (`rl.InitWindow`), platform conditions inside a package (`#link` of system libraries lives in the project's `flags`).
 
 ## Comments (done, first version)
 

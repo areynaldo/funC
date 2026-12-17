@@ -1615,7 +1615,14 @@ read_name :: proc(parser: ^Parser, owner := Node_Kind.None) -> (Atom, bool) {
 read_number :: proc(parser: ^Parser) -> (Atom, bool) {
 	skip_space(parser)
 	start := parser.position
-	for parser.position < len(parser.source) && parser.source[parser.position] >= '0' && parser.source[parser.position] <= '9' do parser.position += 1
+	source := parser.source
+	is_hexadecimal :: proc(character: u8) -> bool {return (character >= '0' && character <= '9') || (character >= 'a' && character <= 'f') || (character >= 'A' && character <= 'F')}
+	if parser.position + 2 < len(source) && source[parser.position] == '0' && (source[parser.position + 1] == 'x' || source[parser.position + 1] == 'X') && is_hexadecimal(source[parser.position + 2]) {
+		// `0x1F`: kept as written, every view spells it the same way
+		parser.position += 2
+		for parser.position < len(source) && is_hexadecimal(source[parser.position]) do parser.position += 1
+	}
+	for parser.position < len(source) && source[parser.position] >= '0' && source[parser.position] <= '9' do parser.position += 1
 	// `12abc` is not a number followed by a name
 	if parser.position == start || (parser.position < len(parser.source) && is_word(parser.source[parser.position])) {
 		parser.position = start

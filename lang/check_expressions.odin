@@ -8,14 +8,14 @@ import "core:strconv"
 import "core:strings"
 
 parse_integer :: proc(text: string) -> (i64, bool) {
-	return strconv.parse_i64(text)
+	return strconv.parse_i64_maybe_prefixed(text)
 }
 
 // the biggest value each integer type holds, for literals
 INTEGER_MAXIMUM := [Type_Kind]i64 {
 	.I32 = 2147483647, .I16 = 32767, .I8 = 127, .I64 = max(i64),
 	.U8 = 255, .U16 = 65535, .U32 = 4294967295, .U64 = max(i64),
-	.Invalid = 0, .None = 0, .Nil = 0, .Bool = 0, .F32 = 0, .F64 = 0, .String = 0, .CString = 0, .Allocator = 0,
+	.Invalid = 0, .None = 0, .Nil = 0, .Bool = 0, .F32 = 0, .F64 = 0, .String = 0, .CString = 0, .RawPtr = 0, .Allocator = 0,
 	.Array = 0, .Soa_Array = 0, .Slice = 0, .Dynamic_Array = 0, .Pointer = 0, .Procedure = 0, .Struct = 0, .Union = 0, .Enum = 0, .Bit_Set = 0, .Distinct = 0,
 }
 
@@ -221,8 +221,8 @@ arithmetic_type :: proc(checker: ^Checker, expression: Node_Id, kind: Node_Kind,
 equality_type :: proc(checker: ^Checker, expression: Node_Id, left, right: Type) -> Type {
 	tree := checker.tree
 	can_be_nil :: proc(tree: ^Tree, type: Type) -> bool {
-		kind := type_kind(tree, type)
-		return kind == .Pointer || kind == .Procedure || kind == .Slice || kind == .Dynamic_Array
+		kind := underlying_kind(tree, type)
+		return kind == .Pointer || kind == .CString || kind == .RawPtr || kind == .Procedure || kind == .Slice || kind == .Dynamic_Array
 	}
 	switch {
 	case left == TYPE_NIL && right == TYPE_NIL:
@@ -579,7 +579,7 @@ check_conversion :: proc(checker: ^Checker, call: Node_Id, target: Type) -> Type
 	have := check_value(checker, arguments[0])
 	from, to := underlying_kind(tree, have), underlying_kind(tree, target)
 	allowed := have == target || underlying(tree, have) == underlying(tree, target) ||
-		(is_numeric(from) && is_numeric(to)) || (from == .Enum && is_integer(to)) || (is_integer(from) && to == .Enum) || have == TYPE_INVALID
+		(is_numeric(from) && is_numeric(to)) || (from == .Enum && is_integer(to)) || (is_integer(from) && to == .Enum) || (from == .RawPtr && to == .Pointer) || (from == .Pointer && to == .RawPtr) || have == TYPE_INVALID
 	if !allowed do type_error(checker, arguments[0], "can't convert %s to %s", phrase(checker, have), phrase(checker, target))
 	tree.calls[call] = {.Conversion, 0}
 	return target

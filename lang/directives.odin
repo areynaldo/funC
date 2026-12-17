@@ -18,7 +18,7 @@ DIRECTIVES := [?]Directive_Info {
 	{"meta", {.FunctionDeclaration}, 0, 0, check_meta},
 	{"generated", DECLARATION, 1, 1, check_generated},
 	{"macro", {.FunctionDeclaration}, 0, 0, check_macro},
-	{"foreign", {.FunctionDeclaration, .StructDeclaration, .ConstantDeclaration}, 1, 2, check_foreign},
+	{"foreign", {.FunctionDeclaration, .StructDeclaration, .ConstantDeclaration, .DistinctDeclaration}, 1, 2, check_foreign},
 	{"link", {}, 1, -1, check_link},
 }
 

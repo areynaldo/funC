@@ -117,7 +117,8 @@ Guiding rules:
 - [ ] An editor view of the expanded program (a virtual document), and `func.project` per-file narrowing (`#views(...)`).
 - [x] Bindings: `#foreign("header.h"[, "c_name"])` on procedures, structs and constants, `#link("lib")`, `cstring`, constant struct initializers at file scope. `vendor/raylib.fodin` binds raylib; `examples/flappy` is a game made with it. See [DESIGN.md](DESIGN.md).
 - [x] `funC build` and `funC run`: C89 -> zig/gcc/clang/tcc -> executable, with the project's `include`, `libs`, `sources`, `flags`, `cc`.
-- [ ] Bindings: variadic C functions, callbacks, opaque pointers, `#packed`, `#align`, qualified names (`rl.Color` in a type), platform conditions in a package, a header-to-binding generator.
+- [x] Bindings: `vendor:sdl3`, `vendor:opengl` (1.1), `vendor:win32`, `vendor:vulkan` (instance), `rawptr`, foreign handles (`distinct rawptr`), hexadecimal literals, `nil` for `cstring`.
+- [ ] Bindings: bigger coverage (SDL audio and gamepads, Vulkan devices and swapchains, GL 3+ through a loader), variadic C functions, callbacks, `#packed`, `#align`, qualified names (`rl.Color` in a type), platform conditions in a package. A header-to-binding generator (an Odin program that reads the header and writes the `.fodin`) is the way past hand-written coverage.
 - [ ] More directives: `#deprecated` (needs warning severity), `#link_name`, `#foreign`, `#packed`, `#align`, `#test`.
 - [ ] Multiple return values (a generated struct per result shape), `or_return`.
 - [ ] `map`.

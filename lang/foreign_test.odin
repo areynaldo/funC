@@ -107,3 +107,73 @@ project_build_settings :: proc(t: ^testing.T) {
 	testing.expect_value(t, expand_variables("no variables"), "no variables")
 	testing.expect_value(t, expand_variables("$FUNC_TEST_NOT_SET/x"), "/x")
 }
+
+@(test)
+bindings_check_with_their_handles_and_constants :: proc(t: ^testing.T) {
+	project := Project{}
+	sdl := messages_of(`package main
+import "vendor:sdl3"
+
+main :: proc() {
+    SDL_Init(SDL_INIT_VIDEO)
+    window := SDL_CreateWindow("hello", 640, 360, SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE)
+    renderer := SDL_CreateRenderer(window, nil)
+    context := SDL_GL_CreateContext(window)
+    if context == nil {
+        return
+    }
+    event: SDL_Event
+    for SDL_PollEvent(&event) {
+        if event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE {
+            return
+        }
+    }
+    SDL_GL_DestroyContext(context)
+}`, &project)
+	testing.expect_value(t, len(sdl), 0)
+
+	others := messages_of(`package main
+import "vendor:vulkan"
+import "vendor:opengl"
+import "vendor:win32"
+
+main :: proc() {
+    application := VkApplicationInfo{VK_STRUCTURE_TYPE_APPLICATION_INFO, nil, "funC", 1, "none", 1, VK_API_VERSION_1_3}
+    create := VkInstanceCreateInfo{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, nil, 0, &application, 0, nil, 0, nil}
+    instance: VkInstance
+    if vkCreateInstance(&create, nil, &instance) != VK_SUCCESS {
+        return
+    }
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
+    MessageBoxA(nil, "hi", "funC", MB_OK | MB_ICONINFORMATION)
+}`, &project)
+	testing.expect_value(t, len(others), 0)
+
+	// a handle takes nil and its own kind, not a number
+	wrong := messages_of(`package main
+import "vendor:win32"
+
+main :: proc() {
+    handle: HWND = 5
+}`, &project)
+	testing.expect_value(t, len(wrong), 1)
+}
+
+@(test)
+hexadecimal_numbers_keep_their_spelling :: proc(t: ^testing.T) {
+	tree: Tree
+	tree_init(&tree)
+	defer tree_destroy(&tree)
+	source := "package main\n\nMASK :: 0xFF\n\nmain :: proc() {\n    flags := 0x20 | 0x10\n}\n"
+	root, diagnostics := parse(&tree, syntax("odin"), strings.clone(source, tree_allocator(&tree)))
+	defer delete(diagnostics)
+	testing.expect_value(t, len(diagnostics), 0)
+	check(&tree, root, &diagnostics)
+	testing.expect_value(t, len(diagnostics), 0)
+	for view in ([]string{"odin", "rust", "lua", "python", "go", "func"}) {
+		printed := print_tree(&tree, syntax(view), root, context.temp_allocator)
+		testing.expect(t, strings.contains(printed, "0xFF") && strings.contains(printed, "0x20"), view)
+	}
+	_, ok := parse_integer("0x4000004f")
+	testing.expect(t, ok)
+}
