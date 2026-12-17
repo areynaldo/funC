@@ -61,3 +61,7 @@ funC profile examples/showcase.func # where the time goes (build with -define:PR
 ```
 
 The fuzzers take `-define:FUZZ_SEED=n -define:FUZZ_ITERATIONS=n`: `lang.fuzz_every_syntax`, `lang.fuzz_noise`, `lang.fuzz_syntax_files` and `c89.fuzz_pipeline` (every damaged program that checks must come out as strict C89). A failure prints its seed and keeps the input. CI runs a long fuzz every week, and `release.ps1` builds a release into `dist/`.
+
+## C API
+
+A design for a C library to write editors, visualizations and tools on top of funC: [docs/C_API.md](docs/C_API.md), with the header in [include/funC.h](include/funC.h). Not built yet.
