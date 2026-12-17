@@ -261,5 +261,31 @@ test_spelling_is_a_mark :: proc(t: ^testing.T) {
 	tree_init(&plain)
 	defer tree_destroy(&plain)
 	plain_root, _ := parse(&plain, find_syntax("odin"), other)
-	testing.expect_value(t, print_tree(&plain, find_syntax("func"), plain_root), print_tree(&tree, find_syntax("func"), root))
+	// the same program: the canonical text of one differs only by the mark
+	marked, _ := strings.replace_all(print_tree(&tree, find_syntax("func"), root, context.temp_allocator), "~pipe", "", context.temp_allocator)
+	testing.expect_value(t, print_tree(&plain, find_syntax("func"), plain_root, context.temp_allocator), marked)
+}
+
+// the canonical text keeps which spelling a node was written in: `(call ...)~pipe`
+@(test)
+test_spelling_mark_in_canonical_text :: proc(t: ^testing.T) {
+	func := find_syntax("func")
+	tree: Tree
+	tree_init(&tree)
+	defer tree_destroy(&tree)
+	root, diagnostics := parse(&tree, find_syntax("pipe"), "package main\nmain :: proc() {\n\tb := a |> twice()\n\tc := twice(a)\n}\n")
+	testing.expect_value(t, len(diagnostics), 0)
+	canonical := print_tree(&tree, func, root, context.temp_allocator)
+	testing.expect(t, strings.contains(canonical, `(call (id "twice") (id "a"))~pipe`), canonical)
+	testing.expect_value(t, strings.count(canonical, "~pipe"), 1)
+	// read back, the mark is still there, so the pipe view writes it the way it was typed
+	again: Tree
+	tree_init(&again)
+	defer tree_destroy(&again)
+	root_again, again_diagnostics := parse(&again, func, canonical)
+	testing.expect_value(t, len(again_diagnostics), 0)
+	testing.expect_value(t, print_tree(&again, func, root_again, context.temp_allocator), canonical)
+	view := print_tree(&again, find_syntax("pipe"), root_again, context.temp_allocator)
+	testing.expect(t, strings.contains(view, "b := a |> twice()"), view)
+	testing.expect(t, strings.contains(view, "c := twice(a)"), view)
 }

@@ -599,6 +599,7 @@ Syntax :: struct {
 	title:       string,
 	extension:   string,
 	comment:     string,
+	mark:        string, // `spelling_mark = ~`: written after a node that has a spelling of its own, `(call ...)~pipe`, and read back
 	group_open:  string,
 	group_close: string,
 	layout:      Layout,
@@ -855,6 +856,10 @@ print_node :: proc(printer: ^Printer, node_id: Node_Id) {
 	}
 	if alternate := find_alternate(printer, node); alternate != nil do rule = alternate.parts
 	print_parts(printer, node, rule)
+	if node.spelling != 0 && printer.syntax.mark != "" {
+		strings.write_string(&printer.output, printer.syntax.mark)
+		strings.write_string(&printer.output, atom_text(printer.tree, node.spelling))
+	}
 }
 
 // the other way to write a node that this syntax prefers for it, if any (`a |> f(b)` for a call whose first argument is a call)
@@ -870,15 +875,21 @@ find_alternate :: proc(printer: ^Printer, node: Node) -> ^Alternate {
 			return &alternate
 		}
 	}
-	for &alternate in printer.syntax.alternates {
+	return default_alternate(printer.tree, printer.syntax, node)
+}
+
+// the spelling this syntax chooses for a node by itself, from what its `when` says: no mark involved
+default_alternate :: proc(tree: ^Tree, syntax: ^Syntax, node: Node) -> ^Alternate {
+	if node.kind not_in syntax.has_alternate do return nil
+	for &alternate in syntax.alternates {
 		if alternate.kind != node.kind || !alternate.prints do continue
-		items := list_items(printer.tree, node.slots[alternate.parts[0].slot])
+		items := list_items(tree, node.slots[alternate.parts[0].slot])
 		if len(items) == 0 do continue
-		if alternate.not_imported && names_import(printer.tree, items[0]) do continue
+		if alternate.not_imported && names_import(tree, items[0]) do continue
 		held := true
 		for guard in alternate.guards {
 			target := guard.field < 0 ? items[0] : Node_Id(node.slots[guard.field])
-			if printer.tree.nodes[target].kind not_in guard.kinds do held = false
+			if tree.nodes[target].kind not_in guard.kinds do held = false
 		}
 		if held do return &alternate
 	}
@@ -1297,7 +1308,10 @@ parse_rule_from_start :: proc(parser: ^Parser, kind: Node_Kind, first_child: Nod
 				append(&items, first_child)
 				for item in list_items(parser.tree, node.slots[head.slot]) do append(&items, item)
 				node.slots[head.slot] = add_list(parser.tree, items[:])
-				node.spelling = intern(&parser.tree.atoms, alternate.name)
+				// a mark only where the writer chose a spelling the syntax would not have: the rest is the syntax's own doing
+				if chosen := default_alternate(parser.tree, parser.syntax, node); chosen == nil || chosen.name != alternate.name {
+					node.spelling = intern(&parser.tree.atoms, alternate.name)
+				}
 				spelled = true
 				parser.head, parser.no_postfix = saved_head, {}
 				break
@@ -1316,6 +1330,16 @@ parse_rule_from_start :: proc(parser: ^Parser, kind: Node_Kind, first_child: Nod
 		node = before
 	}
 	if !spelled && !parse_parts(parser, &node, rule[start_index:]) do return 0, false
+	// `(call ...)~pipe`: which spelling the node was written in, in a syntax that keeps the mark
+	if parser.syntax.mark != "" && strings.has_prefix(parser.source[parser.position:], parser.syntax.mark) {
+		start := parser.position + len(parser.syntax.mark)
+		end := start
+		for end < len(parser.source) && is_word(parser.source[end]) do end += 1
+		if end > start {
+			node.spelling = intern(&parser.tree.atoms, parser.source[start:end])
+			parser.position = end
+		}
+	}
 	node.end = u32(parser.position)
 	id := add_node(parser.tree, node)
 	// the node's own tokens learn its id; its children's already have theirs

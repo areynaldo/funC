@@ -439,6 +439,8 @@ load_line :: proc(loader: ^Syntax_Loader, line_start, line_end: int, defined: ^b
 		syntax.extension = value
 	case "extends":
 		// handled before the first line (find_extends)
+	case "spelling_mark":
+		syntax.mark = value
 	case "comment":
 		syntax.comment = value
 	case "spacing":

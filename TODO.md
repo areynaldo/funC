@@ -138,7 +138,8 @@ Guiding rules:
 - [x] Another spelling of an existing kind, from the syntax file alone: `call.pipe = first ' |> ' function '(' rest*', ' ')' when first call`. `first`/`rest` parts, several `when` guards, `unless imported`, read-only spellings (no `when`). Only kinds that continue an expression can have one. `pipe.syntax` and `method.syntax` are the proof: no core feature behind either.
 - [x] `extends = <syntax>`: start from another syntax's rules, settings, skins, directives and spellings, and say only what differs. Loaded after the ones that stand alone.
 - [x] The tree marks which spelling a node was written in (`Node.spelling`), so a view with a spelling of that name writes it that way again, and any other view ignores the mark.
-- [ ] The mark is lost when the tree is saved as canonical `.func` (it has no annotation form for it) and when a macro expands it.
+- [x] The canonical `.func` keeps the mark: `(call ...)~pipe` (`spelling_mark = ~`), only where the writer chose a spelling the view would not have chosen itself.
+- [ ] A macro expansion drops the mark.
 - [ ] Report two spellings that read the same text, at load time.
 - [x] GDScript view; `funC.viewAs.gdscript` in the VS Code extension.
 - [ ] Typed variables in every view: the C view prints `auto` for an inferred type, other views drop it. Decide whether inferred types are filled in when printing.

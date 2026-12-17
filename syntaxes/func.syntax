@@ -7,6 +7,7 @@ title     = funC tree
 extension = .func
 comment   = ;
 layout    = free
+spelling_mark = ~
 
 directive = '(directive ' name:string arguments+' ' [' ' target] ')'
 unparsed = '(unparsed ' text:escaped ')'
