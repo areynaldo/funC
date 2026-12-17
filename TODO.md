@@ -202,14 +202,17 @@ Done:
 
 Left:
 
-- [ ] Run the long fuzz in CI (`FUZZ_ITERATIONS=5000`, several seeds) and keep the inputs that failed as test data (`lang/testdata/`).
+- [x] CI (`.github/workflows/ci.yml`): every test, the tools, the browser build and the examples as strict C89 on each push; a long fuzz (four seeds, front end, syntax files and the way to C89) every week, which uploads the input that failed.
+- [ ] Keep the inputs that failed as test data (`lang/testdata/`), once there are some.
 - [ ] Fuzz the LSP: random edit sequences against `didChange`, and the identity matching (`assign_uids`).
 - [ ] Differential testing: run the same program as C and compare with the Odin compiler's output where Odin is installed.
 - [ ] A benchmark that runs in CI and fails on a regression (parse speed, rule attempts per node, memory per node).
-- [ ] Check the wasm build in CI (`odin build web -target:js_wasm32`) and the playground's all-pairs matrix.
+- [x] The wasm build is in CI. [ ] The playground's all-pairs matrix (a Node script) isn't yet.
 - [ ] A list of what is not supported yet that is in plain words in the error messages (maps, multiple returns, generic structs, `using`): every unsupported feature is a diagnostic, never wrong C. Fuzz for it.
-- [ ] Versioned syntax and `.func` format, with a migration when a kind changes.
-- [ ] Release builds of the CLI, LSP and extension; a stable `func.project` format.
-- [ ] Stack depth: `fuzz_deep_nesting` shows no crash at 5000; set a documented limit and report it as an error.
-- [ ] Fix the failing `test_python_block_ends_with_indentation` (Python `var`).
+- [x] `VERSION` and `FORMAT` (`lang/version.odin`, `funC version`): FORMAT changes when the `.func` text or the syntax file format would read differently.
+- [ ] A migration for a FORMAT change (nothing has needed one yet).
+- [x] `release.ps1`: tests, optimized CLI, language server, browser module and the extension, zipped into `dist/`.
+- [ ] Sign and publish the release; publish the extension; freeze the `func.project` keys.
+- [x] Nesting is limited to `MAX_NESTING` (400): past it the parse stops with "nested too deeply" (a browser's stack overflowed at about 2000).
+- [x] Python writes a new variable as `var x = 1`, and the test says so.
 - [ ] Reload `func.project` when it changes on disk (the LSP reads it on open).

@@ -5,3 +5,4 @@ node_modules/
 *.vsix
 editors/vscode/server/
 __pycache__/
+dist/

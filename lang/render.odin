@@ -27,6 +27,7 @@ default_label :: proc(diagnostic: Diagnostic, allocator := context.temp_allocato
 	case .Reserved_Name:    return "this name is taken by the language"
 	case .Unknown_Package:  return "no such package"
 	case .Trailing_Text:    return "not a declaration"
+	case .Too_Deep:         return "too many levels"
 	case .Unknown_Directive: return "no such directive"
 	case .Argument_Count:
 		least, most := diagnostic.numbers[0], diagnostic.numbers[1]

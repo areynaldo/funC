@@ -240,7 +240,7 @@ test_python_block_ends_with_indentation :: proc(t: ^testing.T) {
 	tree: Tree
 	tree_init(&tree)
 	defer tree_destroy(&tree)
-	file, diagnostics := parse(&tree, syntax("python"), "package(\"main\")\ndef main():\n    hello()\ngreeting := \"hi\"")
+	file, diagnostics := parse(&tree, syntax("python"), "package(\"main\")\ndef main():\n    hello()\nvar greeting = \"hi\"")
 	testing.expect_value(t, len(diagnostics), 0)
 	// greeting is a file-scope variable, not the last statement of main
 	testing.expect_value(t, len(list_items(&tree, tree.nodes[file].slots[0])), 2)
@@ -732,4 +732,26 @@ project_file_mistakes_are_reported :: proc(t: ^testing.T) {
 	_, diagnostics := parse_project("meta = maybe\nviews rust\nfoo = 1\n", "", context.temp_allocator)
 	testing.expect_value(t, len(diagnostics), 3)
 	testing.expect_value(t, diagnostics[2].start, u32(len("meta = maybe\nviews rust\n")))
+}
+
+// brackets nested past the limit are an error, not a crash: real programs stay far under it
+@(test)
+test_nesting_limit :: proc(t: ^testing.T) {
+	for syntax in syntaxes {
+		tree: Tree
+		tree_init(&tree)
+		defer tree_destroy(&tree)
+		deep := strings.concatenate({strings.repeat("(", MAX_NESTING * 2, context.temp_allocator), "1", strings.repeat(")", MAX_NESTING * 2, context.temp_allocator)}, context.temp_allocator)
+		_, diagnostics := parse(&tree, syntax, deep)
+		testing.expect(t, len(diagnostics) > 0, syntax.name)
+	}
+	tree: Tree
+	tree_init(&tree)
+	defer tree_destroy(&tree)
+	source := strings.concatenate({"package main\nmain :: proc() {\n    x := ", strings.repeat("(", MAX_NESTING * 2, context.temp_allocator), "1", strings.repeat(")", MAX_NESTING * 2, context.temp_allocator), "\n}\n"}, context.temp_allocator)
+	_, diagnostics := parse(&tree, syntax("odin"), source)
+	if testing.expect_value(t, len(diagnostics), 1) {
+		testing.expect_value(t, diagnostics[0].code, Diagnostic_Code.Too_Deep)
+		testing.expect(t, strings.contains(diagnostic_message(diagnostics[0], context.temp_allocator), "nested too deeply"))
+	}
 }

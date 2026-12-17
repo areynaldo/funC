@@ -1,5 +1,5 @@
 # A Python-like view. Blocks end where the indentation does.
-# A new variable is `x := 1`; `x = 2` assigns to one that exists.
+# A new variable is `var x = 1`; `x = 2` assigns to one that exists.
 name      = python
 title     = Python
 extension = .fpy
@@ -22,7 +22,7 @@ type.f64 = float
 
 file   = 'package(' package:string ')' declarations*line
 import = 'import(' path:string ')'
-var    = 'var ' name '=' value
+var    = 'var ' name ' = ' value
 assign = target ' = ' value
 proc   = 'def ' name '(' parameters*', ' ')' [' -> ' result] body
 param  = name ': ' type

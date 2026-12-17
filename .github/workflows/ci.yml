@@ -1,0 +1,60 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 4 * * 1" # a long fuzz every Monday, with a new seed each week
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: laytan/setup-odin@v2
+        with:
+          release: latest
+      - name: Tests
+        run: |
+          odin test lang
+          odin test backends/c89
+          odin test meta
+          odin test build
+          odin test lsp
+      - name: Tools build
+        run: |
+          odin build cli -out:funC
+          odin build lsp -out:funC-lsp
+      - name: Browser build
+        run: odin build web -target:js_wasm32 -out:func.wasm
+      - name: Examples build as strict C89
+        run: |
+          for f in examples/fib.func examples/fizzbuzz.func examples/showcase.func examples/types.func examples/zoo.func; do
+            ./funC c89 "$f" /tmp/out.c
+            gcc -std=c89 -pedantic -Wall -Wextra -Werror -c /tmp/out.c -o /tmp/out.o
+          done
+
+  fuzz:
+    # the short fuzz runs in `test`; this is the long one, on a schedule or by hand
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        seed: [11, 12, 13, 14]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: laytan/setup-odin@v2
+        with:
+          release: latest
+      - name: Fuzz the front end and the syntax files
+        run: |
+          odin test lang -define:ODIN_TEST_NAMES=lang.fuzz_every_syntax,lang.fuzz_noise,lang.fuzz_deep_nesting,lang.fuzz_syntax_files -define:FUZZ_ITERATIONS=3000 -define:FUZZ_SEED=${{ matrix.seed }}
+      - name: Fuzz the whole way to C89
+        run: odin test backends/c89 -define:ODIN_TEST_NAMES=c89.fuzz_pipeline -define:FUZZ_ITERATIONS=1500 -define:FUZZ_COMPILES=150 -define:FUZZ_SEED=${{ matrix.seed }}
+      - name: Keep the input that failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-failure-${{ matrix.seed }}
+          path: /tmp/funC_fuzz_failure*

@@ -26,6 +26,7 @@ commands:
   expand <file> [<syntax>]      the program with what its #meta procedures print added (default syntax: odin)
   profile <file>                where the time goes (build with -define:PROFILE=true to see inside the parser)
   syntaxes                      list the available syntaxes
+  version                       the version and the format of the files
 
 <file> is a .func file or a view (hello.func.fpy, hello.fc, ...): its extension picks the syntax.
 --syntaxes loads every .syntax file in a directory; a name that's taken replaces the built-in.
@@ -237,6 +238,9 @@ main :: proc() {
 	case "profile":
 		if len(arguments) != 2 do break
 		os.exit(profile_command(arguments[1]) ? 0 : 1)
+	case "version", "--version":
+		fmt.printfln("funC %s (format %d)", lang.VERSION, lang.FORMAT)
+		os.exit(0)
 	case "syntaxes":
 		open_project(".")
 		for syntax in lang.enabled_syntaxes(&project) do fmt.printf("%-10s %-8s %s\n", syntax.name, syntax.extension, syntax.title)

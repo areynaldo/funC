@@ -644,7 +644,12 @@ Diagnostic_Code :: enum u8 {
 	Type_Error, // `detail` is the whole message, built by the checker in the tree arena
 	Invalid_Syntax, // a syntax file is wrong: `detail` says how
 	Unsupported, // a backend can't compile this yet: `detail` says what
+	Too_Deep, // brackets or blocks nested past MAX_NESTING: the program is read no further
 }
+
+// How deep one expression or block may nest. Real programs stay under 30. It keeps a damaged or hostile input
+// from using up the stack, which in a browser is small
+MAX_NESTING :: 400
 
 Expectation :: struct {
 	text:         string,
@@ -704,6 +709,8 @@ diagnostic_message :: proc(diagnostic: Diagnostic, allocator := context.temp_all
 		strings.write_string(&builder, expected_list(diagnostic, allocator))
 		if diagnostic.name != "" do fmt.sbprintf(&builder, ", found `%s`", diagnostic.name)
 		else if diagnostic.detail != "" do fmt.sbprintf(&builder, ", found %s", diagnostic.detail)
+	case .Too_Deep:
+		fmt.sbprintf(&builder, "nested too deeply: brackets and blocks go %d levels at most", MAX_NESTING)
 	case .Trailing_Text:
 		fmt.sbprintf(&builder, "expected a declaration, found `%s`", diagnostic.name)
 	case .Undefined_Name:
@@ -999,6 +1006,8 @@ Parser :: struct {
 	failures:       [dynamic]Failure,
 	diagnostics:    [dynamic]Diagnostic,
 	head:           Node_Id, // an alternate rule is being read: the first item of its list, read before the rest
+	depth:          int, // how many parse_kinds are open
+	too_deep:       bool, // the nesting limit was reached somewhere (kept when the parse backtracks)
 	no_postfix:     bit_set[Node_Kind], // kinds the next operand doesn't continue with: `a |> f(b)` reads `f`, and the `(b)` is the pipe's
 	base_grouped:   bool, // the expression a postfix rule continues was inside the syntax's group
 	claim:          int, // where the last trailing comment started: a list item that ends where its last child does must not take the child's (comments.odin)
@@ -1593,6 +1602,12 @@ peek_byte :: proc(parser: ^Parser) -> (next: u8, at_end: bool) {
 // one node of any kind in `bare`, or of any kind in `allow` inside the syntax's group
 parse_kinds :: proc(parser: ^Parser, allow, bare: bit_set[Node_Kind]) -> (Node_Id, bool) {
 	zone(.Parse_Kinds)
+	if parser.depth >= MAX_NESTING {
+		parser.too_deep = true
+		return 0, false
+	}
+	parser.depth += 1
+	defer parser.depth -= 1
 	result: Node_Id
 	found, grouped := false, false
 	skip := parser.no_postfix
@@ -1692,6 +1707,11 @@ parse :: proc(tree: ^Tree, syntax: ^Syntax, source: string) -> (Node_Id, [dynami
 	}
 	tree.stats.rule_attempts = parser.attempts
 	if tree.stats.reran do tree.stats.rerun_attempts += parser.attempts
+	if parser.too_deep {
+		clear(&parser.diagnostics)
+		append(&parser.diagnostics, Diagnostic{code = .Too_Deep, start = 0, end = u32(min(len(source), 1))})
+		return 0, parser.diagnostics
+	}
 	// a line that failed inside already says why
 	if !ok && len(parser.diagnostics) == 0 do append(&parser.diagnostics, expected_diagnostic(&parser))
 

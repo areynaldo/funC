@@ -49,3 +49,15 @@ Build it with [Odin](https://odin-lang.org/): `odin build cli -out:bin/funC.exe`
 - [Playground](https://areynaldo.com/func/): one program in any syntax, or as C89, in the browser.
 - [Design](DESIGN.md): how macros and extensions work.
 - [Examples](examples/): programs, a macro example and a project file.
+
+## Testing
+
+```
+odin test lang                      # the language, every syntax, and a short fuzz
+odin test backends/c89              # the C89 backend (builds and runs the C when a C compiler is there)
+odin test meta && odin test build && odin test lsp
+node web/check_views.js <folder>    # every pair of views through the browser module
+funC profile examples/showcase.func # where the time goes (build with -define:PROFILE=true for the parser's zones)
+```
+
+The fuzzers take `-define:FUZZ_SEED=n -define:FUZZ_ITERATIONS=n`: `lang.fuzz_every_syntax`, `lang.fuzz_noise`, `lang.fuzz_syntax_files` and `c89.fuzz_pipeline` (every damaged program that checks must come out as strict C89). A failure prints its seed and keeps the input. CI runs a long fuzz every week, and `release.ps1` builds a release into `dist/`.
