@@ -65,3 +65,5 @@ The fuzzers take `-define:FUZZ_SEED=n -define:FUZZ_ITERATIONS=n`: `lang.fuzz_eve
 ## C API
 
 A design for a C library to write editors, visualizations and tools on top of funC: [docs/C_API.md](docs/C_API.md), with the header in [include/funC.h](include/funC.h). Not built yet.
+
+How code here is written: [docs/STYLE.md](docs/STYLE.md).
