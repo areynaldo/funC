@@ -1,0 +1,340 @@
+// Expressions as C. Every operation is parenthesized, so C's precedence never has to agree with ours.
+package c89
+
+import "core:strconv"
+import "core:strings"
+
+import "../../lang"
+
+// An expression as C. `bare` leaves off the outermost pair of parentheses, where nothing surrounds it:
+// `if (a < b)`, not `if ((a < b))`. A value that a union stores is wrapped in the call that stores it
+value :: proc(generator: ^Generator, expression: lang.Node_Id, bare := false) -> string {
+	target := generator.tree.targets[expression]
+	if target == 0 do return plain_value(generator, expression, bare)
+	have := generator.tree.types[expression]
+	if have == lang.TYPE_NIL do return temporary(generator, "%s()", wrap_helper(generator, target, 0))
+	return temporary(generator, "%s(%s)", wrap_helper(generator, target, lang.variant_tag(generator.tree, target, have)), plain_value(generator, expression, true))
+}
+
+// whether the type is narrower than C's arithmetic: its results must be cut back to size
+is_small :: proc(generator: ^Generator, type: lang.Type) -> bool {
+	#partial switch lang.underlying_kind(generator.tree, type) {
+	case .I8, .I16, .U8, .U16: return true
+	}
+	return false
+}
+
+// an operation's text, in parentheses; a c_integer back to the type's size when it's a narrow one
+operation :: proc(generator: ^Generator, type: lang.Type, text: string, bare: bool) -> string {
+	if is_small(generator, type) do return temporary(generator, "((%s)(%s))", c_type_name(generator, type), text)
+	return bare ? text : temporary(generator, "(%s)", text)
+}
+
+number_literal :: proc(generator: ^Generator, text: string, type: lang.Type, is_float_literal: bool) -> string {
+	kind := lang.underlying_kind(generator.tree, type)
+	switch {
+	case kind == .F32:             return temporary(generator, is_float_literal ? "%sf" : "%s.0f", text)
+	case kind == .F64:             return temporary(generator, is_float_literal ? "%s" : "%s.0", text)
+	case kind == .U32:             return temporary(generator, "%sUL", text)
+	case kind == .I64, kind == .U64:
+		// C89 has no suffix for 64 bits: a big one is made from its two halves
+		value, _ := strconv.parse_u64(text)
+		c_integer := c_type_name(generator, type)
+		if value <= 2147483647 do return temporary(generator, "((%s)%dL)", c_integer, value)
+		return temporary(generator, "(((%s)%dUL << 32) | (%s)%dUL)", c_integer, value >> 32, c_integer, value & 0xFFFFFFFF)
+	case kind == .Int, kind == .I32: return temporary(generator, "%sL", text)
+	}
+	return text
+}
+
+plain_value :: proc(generator: ^Generator, expression: lang.Node_Id, bare: bool) -> string {
+	tree := generator.tree
+	node := tree.nodes[expression]
+	type := tree.types[expression]
+	first := lang.Node_Id(node.slots[0])
+	text := lang.atom_text(tree, node.atom)
+	#partial switch node.kind {
+	case .StringLiteral:
+		if lang.underlying_kind(tree, type) == .CString do return temporary(generator, "\"%s\"", text)
+		return temporary(generator, "%s(\"%s\", %dL)", string_helper(generator), text, c_escaped_length(text))
+	case .IntegerLiteral:
+		return number_literal(generator, text, type, false)
+	case .FloatLiteral:
+		return number_literal(generator, text, type, true)
+	case .Identifier:
+		switch text {
+		case "true": return "1"
+		case "false", "nil": return "0"
+		}
+		return c_name(generator, node.atom)
+	case .Negate:
+		return operation(generator, type, temporary(generator, "-%s", value(generator, first)), bare)
+	case .Not:
+		return bare ? temporary(generator, "!%s", value(generator, first)) : temporary(generator, "(!%s)", value(generator, first))
+	case .BitNot:
+		return operation(generator, type, temporary(generator, "~%s", value(generator, first)), bare)
+	case .AddressOf:
+		return temporary(generator, "(&%s)", value(generator, first))
+	case .Dereference:
+		return temporary(generator, "(*%s)", value(generator, first))
+	case .Selector:
+		return selector_value(generator, expression)
+	case .Index:
+		return index_value(generator, expression)
+	case .SliceExpression:
+		return slice_value(generator, expression)
+	case .CompositeLiteral:
+		return literal_value(generator, expression)
+	case .FunctionCall:
+		return call_value(generator, expression)
+	}
+	if node.kind in lang.BINARY do return binary_value(generator, expression, bare)
+	unsupported(generator, expression, "the C89 backend can't compile this expression yet")
+	return "0"
+}
+
+binary_value :: proc(generator: ^Generator, expression: lang.Node_Id, bare: bool) -> string {
+	tree := generator.tree
+	node := tree.nodes[expression]
+	left_id, right_id := lang.Node_Id(node.slots[0]), lang.Node_Id(node.slots[1])
+	left, right := value(generator, left_id), value(generator, right_id)
+	open, close := bare ? "" : "(", bare ? "" : ")"
+	operand_kind := lang.underlying_kind(tree, tree.types[left_id])
+	#partial switch node.kind {
+	case .In:
+		return temporary(generator, "((%s & (1UL << %s)) != 0)", right, left)
+	case .Subtract:
+		if operand_kind == .Bit_Set do return temporary(generator, "%s%s & ~%s%s", open, left, right, close)
+	case .Equal, .NotEqual, .Less, .LessEqual, .Greater, .GreaterEqual:
+		if operand_kind == .String {
+			// == and != on strings compare what they say
+			return temporary(generator, "%s%s(%s, %s) %s 0%s", open, string_compare_helper(generator), left, right, C_OPERATORS[node.kind], close)
+		}
+	}
+	// a slice or dynamic array is nil when it has no memory
+	if node.kind == .Equal || node.kind == .NotEqual {
+		right_kind := lang.underlying_kind(tree, tree.types[right_id])
+		if (right_kind == .Nil && (operand_kind == .Slice || operand_kind == .Dynamic_Array)) {
+			return temporary(generator, "(%s.data %s 0)", left, C_OPERATORS[node.kind])
+		}
+		if (operand_kind == .Nil && (right_kind == .Slice || right_kind == .Dynamic_Array)) {
+			return temporary(generator, "(%s.data %s 0)", right, C_OPERATORS[node.kind])
+		}
+	}
+	text := temporary(generator, "%s %s %s", left, C_OPERATORS[node.kind], right)
+	#partial switch node.kind {
+	case .Add, .Subtract, .Multiply, .ShiftLeft: return operation(generator, tree.types[expression], text, bare)
+	}
+	return bare ? text : temporary(generator, "(%s)", text)
+}
+
+// `point.x`, `pointer.x`, `Color.Red`, `points[i].x` for an #soa array
+selector_value :: proc(generator: ^Generator, expression: lang.Node_Id) -> string {
+	tree := generator.tree
+	node := tree.nodes[expression]
+	base := lang.Node_Id(node.slots[0])
+	base_type := tree.types[base]
+	name := c_name(generator, node.atom)
+	#partial switch lang.underlying_kind(tree, base_type) {
+	case .Enum:
+		return temporary(generator, "%s_%s", mangled_name(generator, base_type), name)
+	case .Pointer:
+		return temporary(generator, "%s->%s", value(generator, base), name)
+	}
+	if base_node := tree.nodes[base]; base_node.kind == .Index {
+		collection := lang.Node_Id(base_node.slots[0])
+		if entry := tree.type_entries[lang.underlying(tree, tree.types[collection])]; entry.kind == .Soa_Array {
+			return temporary(generator, "%s.%s[%s]", value(generator, collection), name, checked_index(generator, lang.Node_Id(base_node.slots[1]), int(entry.count)))
+		}
+	}
+	return temporary(generator, "%s.%s", value(generator, base), name)
+}
+
+// an index, checked against the length of an array unless checking is off
+checked_index :: proc(generator: ^Generator, index: lang.Node_Id, length: int) -> string {
+	// an index that is a number written out was checked against the array's length when the program was
+	if !generator.bounds_checks || generator.tree.nodes[index].kind == .IntegerLiteral do return value(generator, index, true)
+	return temporary(generator, "%s((long)%s, %dL)", check_index_helper(generator), value(generator, index), length)
+}
+
+index_value :: proc(generator: ^Generator, expression: lang.Node_Id) -> string {
+	tree := generator.tree
+	node := tree.nodes[expression]
+	base, index := lang.Node_Id(node.slots[0]), lang.Node_Id(node.slots[1])
+	collection := lang.underlying(tree, tree.types[base])
+	entry := tree.type_entries[collection]
+	#partial switch entry.kind {
+	case .Array:
+		return temporary(generator, "%s.data[%s]", value(generator, base), checked_index(generator, index, int(entry.count)))
+	case .Slice, .Dynamic_Array:
+		if generator.bounds_checks {
+			return temporary(generator, "(*%s(%s, (long)%s))", slice_element_helper(generator, collection), value(generator, base, true), value(generator, index, true))
+		}
+		return temporary(generator, "%s.data[%s]", value(generator, base), value(generator, index, true))
+	case .String:
+		if generator.bounds_checks do return temporary(generator, "%s(%s, (long)%s)", string_at_helper(generator), value(generator, base, true), value(generator, index, true))
+		return temporary(generator, "((unsigned char)%s.data[%s])", value(generator, base), value(generator, index, true))
+	}
+	unsupported(generator, expression, "an `#soa` element can only be used through a field")
+	return "0"
+}
+
+// `array[low:high]` and `slice[low:high]`
+slice_value :: proc(generator: ^Generator, expression: lang.Node_Id) -> string {
+	tree := generator.tree
+	node := tree.nodes[expression]
+	base := lang.Node_Id(node.slots[0])
+	low := node.slots[1] != 0 ? value(generator, lang.Node_Id(node.slots[1]), true) : "0"
+	high := node.slots[2] != 0 ? value(generator, lang.Node_Id(node.slots[2]), true) : "0"
+	to_end := node.slots[2] == 0 ? 1 : 0
+	slice := tree.types[expression]
+	collection := lang.underlying(tree, tree.types[base])
+	if tree.type_entries[collection].kind == .String {
+		return temporary(generator, "%s(%s, %s, %s, %d)", substring_helper(generator), value(generator, base, true), low, high, to_end)
+	}
+	if tree.type_entries[collection].kind == .Array {
+		return temporary(generator, "%s(&%s.data[0], %dL, %s, %s, %d)", slice_of_helper(generator, slice), value(generator, base), tree.type_entries[collection].count, low, high, to_end)
+	}
+	return temporary(generator, "%s(%s, %s, %s, %d)", reslice_helper(generator, slice, collection), value(generator, base, true), low, high, to_end)
+}
+
+// `Point{1, 2}`: a call of the function made for that literal; a bit_set's members are or'ed together
+literal_value :: proc(generator: ^Generator, expression: lang.Node_Id) -> string {
+	tree := generator.tree
+	elements := lang.list_items(tree, tree.nodes[expression].slots[1])
+	type := tree.types[expression]
+	parts := make([dynamic]string, generator.temporary)
+	if lang.underlying_kind(tree, type) == .Bit_Set {
+		for element in elements do append(&parts, temporary(generator, "(1UL << %s)", value(generator, element)))
+		return len(parts) == 0 ? "0UL" : temporary(generator, "(%s)", strings.join(parts[:], " | ", generator.temporary))
+	}
+	// which field each value sets: its position, or the name written before it
+	fields := make([]int, len(elements), generator.temporary)
+	members := lang.underlying_kind(tree, type) == .Struct ? lang.type_members(tree, lang.underlying(tree, type)) : nil
+	for element, index in elements {
+		fields[index] = lang.literal_field(tree, members, element, index)
+		append(&parts, value(generator, lang.literal_element_value(tree, element), true))
+	}
+	if lang.underlying_kind(tree, type) == .Slice && len(elements) > 0 do return slice_literal_value(generator, expression, type, parts[:])
+	return temporary(generator, "%s(%s)", literal_helper(generator, type, fields), strings.join(parts[:], ", ", generator.temporary))
+}
+
+// `[]int{1, 2}`: the elements go in an array that lives to the end of the procedure, and the slice points
+// into it: the way Odin keeps them on the stack. The array is declared at the top of the procedure
+// (C89), and filled by the expression, which is a comma expression ending in the slice
+slice_literal_value :: proc(generator: ^Generator, expression: lang.Node_Id, slice: lang.Type, elements: []string) -> string {
+	// a literal that is written twice (a print asks for its value two ways) still has one array
+	name, known := generator.literal_names[expression]
+	if !known {
+		storage := lang.intern_type(generator.tree, .Array, lang.type_element(generator.tree, lang.underlying(generator.tree, slice)), u32(len(elements)))
+		name = strings.clone(temporary(generator, "funC_literal_%d", len(generator.literal_names)), generator.temporary)
+		generator.literal_names[expression] = name
+		append(&generator.hoisted, temporary(generator, "%s%s;", c_type(generator, storage), name))
+	}
+	parts := make([dynamic]string, generator.temporary)
+	for element, index in elements do append(&parts, temporary(generator, "%s.data[%d] = %s", name, index, element))
+	append(&parts, temporary(generator, "%s(&%s.data[0], %dL, 0L, 0L, 1)", slice_of_helper(generator, lang.underlying(generator.tree, slice)), name, len(elements)))
+	return temporary(generator, "(%s)", strings.join(parts[:], ", ", generator.temporary))
+}
+
+call_value :: proc(generator: ^Generator, call: lang.Node_Id) -> string {
+	tree := generator.tree
+	node := tree.nodes[call]
+	callee := lang.Node_Id(node.slots[0])
+	arguments := lang.list_items(tree, node.slots[1])
+	info := tree.calls[call]
+	switch info.kind {
+	case .Builtin:
+		return builtin_value(generator, call)
+	case .Conversion:
+		return temporary(generator, "((%s)%s)", c_type_name(generator, tree.types[call]), value(generator, arguments[0]))
+	case .Instance, .Procedure:
+		parts := make([dynamic]string, 0, len(arguments), generator.temporary)
+		for argument in arguments do append(&parts, value(generator, argument, true))
+		name := info.kind == .Instance ? procedure_name(generator, info.target) : value(generator, callee)
+		return temporary(generator, "%s(%s)", name, strings.join(parts[:], ", ", generator.temporary))
+	}
+	return "0"
+}
+
+// the allocator argument at `index`, or the heap when there is none
+allocator_argument :: proc(generator: ^Generator, arguments: []lang.Node_Id, index: int) -> string {
+	if index < len(arguments) do return value(generator, arguments[index], true)
+	return temporary(generator, "%s()", heap_allocator_helper(generator))
+}
+
+// the procedures the language provides
+builtin_value :: proc(generator: ^Generator, call: lang.Node_Id) -> string {
+	tree := generator.tree
+	node := tree.nodes[call]
+	name := lang.atom_text(tree, tree.nodes[node.slots[0]].atom)
+	arguments := lang.list_items(tree, node.slots[1])
+	// the type of the first argument, or what it points to for `append(&items, ...)`
+	collection: lang.Type
+	if len(arguments) > 0 && tree.nodes[arguments[0]].kind not_in lang.TYPE_ARGUMENT && name != "new" && name != "make" {
+		collection = lang.underlying(tree, tree.types[arguments[0]])
+		if tree.type_entries[collection].kind == .Pointer && lang.find_builtin(name).on_array {
+			collection = lang.underlying(tree, tree.type_entries[collection].element)
+		}
+	}
+	switch name {
+	case "len":
+		#partial switch tree.type_entries[collection].kind {
+		case .Array, .Soa_Array:     return temporary(generator, "%dL", tree.type_entries[collection].count)
+		case .Slice, .Dynamic_Array, .String: return temporary(generator, "%s.length", value(generator, arguments[0]))
+		}
+		return "0L"
+	case "cap":
+		return temporary(generator, "%s.capacity", value(generator, arguments[0]))
+	case "new":
+		pointer := tree.types[call]
+		return temporary(generator, "((%s)%s(%s, sizeof(%s)))", c_type_name(generator, pointer), allocate_helper(generator), allocator_argument(generator, arguments, 1), c_type_name(generator, lang.type_element(tree, pointer)))
+	case "make":
+		made := lang.underlying(tree, tree.types[call])
+		if tree.type_entries[made].kind == .Dynamic_Array {
+			// make([dynamic]T, capacity?, allocator?)
+			capacity := len(arguments) > 1 && tree.types[arguments[1]] != lang.TYPE_ALLOCATOR ? value(generator, arguments[1], true) : "0L"
+			last := len(arguments) - 1
+			allocator := last > 0 && tree.types[arguments[last]] == lang.TYPE_ALLOCATOR ? value(generator, arguments[last], true) : temporary(generator, "%s()", heap_allocator_helper(generator))
+			return temporary(generator, "%s(%s, %s)", make_dynamic_helper(generator, made), capacity, allocator)
+		}
+		return temporary(generator, "%s(%s, %s)", make_slice_helper(generator, made), value(generator, arguments[1], true), allocator_argument(generator, arguments, 2))
+	case "free":
+		return temporary(generator, "%s(%s, %s)", release_helper(generator), allocator_argument(generator, arguments, 1), value(generator, arguments[0], true))
+	case "delete":
+		if tree.type_entries[collection].kind == .Dynamic_Array {
+			return temporary(generator, "%s(%s.allocator, %s.data)", release_helper(generator), value(generator, arguments[0]), value(generator, arguments[0]))
+		}
+		return temporary(generator, "%s(%s, %s.data)", release_helper(generator), allocator_argument(generator, arguments, 1), value(generator, arguments[0]))
+	case "append":
+		// every value in turn: `append(&a, 1, 2)` is two appends joined by a comma
+		parts := make([dynamic]string, 0, len(arguments), generator.temporary)
+		for argument in arguments[1:] do append(&parts, temporary(generator, "%s(%s, %s)", append_helper(generator, collection), value(generator, arguments[0], true), value(generator, argument, true)))
+		return temporary(generator, "(%s)", strings.join(parts[:], ", ", generator.temporary))
+	case "reserve":
+		return temporary(generator, "%s(%s, %s)", reserve_helper(generator, collection), value(generator, arguments[0], true), value(generator, arguments[1], true))
+	case "resize":
+		return temporary(generator, "%s(%s, %s)", resize_helper(generator, collection), value(generator, arguments[0], true), value(generator, arguments[1], true))
+	case "inject_at":
+		return temporary(generator, "%s(%s, %s, %s)", inject_helper(generator, collection), value(generator, arguments[0], true), value(generator, arguments[1], true), value(generator, arguments[2], true))
+	case "ordered_remove", "unordered_remove":
+		return temporary(generator, "%s(%s, %s)", remove_helper(generator, collection, name == "ordered_remove"), value(generator, arguments[0], true), value(generator, arguments[1], true))
+	case "pop":
+		return temporary(generator, "%s(%s)", pop_helper(generator, collection), value(generator, arguments[0], true))
+	case "clear":
+		return temporary(generator, "(%s->length = 0)", value(generator, arguments[0]))
+	case "heap_allocator":
+		return temporary(generator, "%s()", heap_allocator_helper(generator))
+	case "arena_allocator":
+		return temporary(generator, "%s(%s)", arena_allocator_helper(generator), value(generator, arguments[0], true))
+	case "arena_reset":
+		return temporary(generator, "%s(%s)", arena_function_helper(generator, "funC_arena_reset", "    arena->used = 0;\n"), value(generator, arguments[0], true))
+	case "arena_destroy":
+		return temporary(generator, "%s(%s)", arena_function_helper(generator, "funC_arena_destroy", "    free(arena->base);\n    free(arena);\n"), value(generator, arguments[0], true))
+	case "incl":
+		return temporary(generator, "(*%s |= (1UL << %s))", value(generator, arguments[0]), value(generator, arguments[1]))
+	case "excl":
+		return temporary(generator, "(*%s &= ~(1UL << %s))", value(generator, arguments[0]), value(generator, arguments[1]))
+	}
+	return "0"
+}
