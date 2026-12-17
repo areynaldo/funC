@@ -114,12 +114,12 @@ const misspelled = broken.replace('"Hellope!"', '"Hellope!")').replace('fmt.prin
 send({ method: "textDocument/didChange", params: { textDocument: { uri, version: 3 }, contentChanges: [{ text: misspelled }] } });
 published = await diagnostics(uri);
 assert.equal(published.params.diagnostics.length, 1);
-assert.equal(published.params.diagnostics[0].message, "package `fmt` has no `printx`");
+assert.equal(published.params.diagnostics[0].message, "package `fmt` has no `printx`\nhelp: a similar member exists: `print`");
 assert.deepEqual(published.params.diagnostics[0].range, { start: { line: 5, character: 4 }, end: { line: 5, character: 14 } });
 
 // the built-in syntaxes, all loaded from syntax files
 const syntaxes = await request("funC/syntaxes", null);
-assert.deepEqual(syntaxes.map(({ name }) => name).sort(), ["c", "func", "haskell", "lisp", "lua", "odin", "python"]);
+assert.deepEqual(syntaxes.map(({ name }) => name).sort(), ["c", "func", "go", "haskell", "lisp", "lua", "odin", "python", "rust"]);
 
 // editing a .syntax file: errors while it is wrong, and once it is valid it is used straight away
 const syntaxUri = "file:///smoke/shouty.syntax";
@@ -178,6 +178,42 @@ assert.deepEqual(decoded, [
 	"2:0:4 function", "2:8:4 keyword",
 	"3:4:3 namespace", "3:8:7 function", "3:16:3 string", "3:21:1 number", "3:23:1 operator", "3:25:1 number",
 ]);
+
+
+// macros are expanded before checking, in the editor too: no `twice` is left over for the checker to miss
+const macroUri = "file:///smoke/macros.fodin";
+const macros = `package main
+
+#macro twice :: proc(x: int) -> int {
+    return x + x
+}
+
+main :: proc() {
+    a := twice(21)
+}`;
+send({ method: "textDocument/didOpen", params: { textDocument: { uri: macroUri, languageId: "funC", version: 1, text: macros } } });
+published = await diagnostics(macroUri);
+assert.equal(published.params.diagnostics.length, 0);
+// a call with the wrong number of arguments is reported on the call
+send({ method: "textDocument/didChange", params: { textDocument: { uri: macroUri, version: 2 }, contentChanges: [{ text: macros.replace("twice(21)", "twice(1, 2)") }] } });
+published = await diagnostics(macroUri);
+assert.equal(published.params.diagnostics.length, 1);
+assert.match(published.params.diagnostics[0].message, /takes 1 argument, found 2/);
+assert.deepEqual(published.params.diagnostics[0].range, { start: { line: 7, character: 9 }, end: { line: 7, character: 20 } });
+
+// metaprograms run native code: a document that has one is told they're off until its project says so
+const metaUri = "file:///smoke/meta.fodin";
+send({ method: "textDocument/didOpen", params: { textDocument: { uri: metaUri, languageId: "funC", version: 1, text: `package main\n\n#meta gen :: proc() {\n}\n` } } });
+published = await diagnostics(metaUri);
+assert.equal(published.params.diagnostics.length, 1);
+assert.match(published.params.diagnostics[0].message, /metaprograms? .*off|they are off/);
+
+// mistakes in a func.project are reported where they are
+const projectUri = "file:///smoke/func.project";
+send({ method: "textDocument/didOpen", params: { textDocument: { uri: projectUri, languageId: "plaintext", version: 1, text: "meta = maybe\ndisable = lua\n" } } });
+published = await diagnostics(projectUri);
+assert.equal(published.params.diagnostics.length, 2);
+assert.deepEqual(published.params.diagnostics[1].range.start, { line: 1, character: 0 });
 
 await assert.rejects(request("funC/convert", { text: "", from: "func", to: "cobol" }));
 await assert.rejects(request("textDocument/hover", {}));
