@@ -41,8 +41,9 @@ Guiding rules:
 ## 2. Stable identity and declaration chunks
 
 - [ ] Split a file into `[]Decl_Id`, where each declaration owns an immutable `Chunk` (`nodes`, `uid`, `extra`, `spans`).
-- [ ] Add a `uid: [dynamic]Node_Uid` column, kept separate from the hot node data.
-- [ ] Keep uids across a re-parse: match new nodes to old ones by kind and position in the tree, falling back to sequence alignment.
+- [x] A `uids: [dynamic]Node_Uid` column, separate from the hot node data (`lang/identity.odin`). `assign_uids(tree, root, previous, previous_root)` runs after a parse.
+- [x] Keep uids across a re-parse: nodes match by kind at the same place in matching parents; lists are lined up as sequences (common prefix and suffix, then longest common subsequence, then same-size gaps pair up so a rename keeps its identity). The LSP keeps two trees per document and takes turns, so the old one is there to match against.
+- [ ] `check` and `clone_subtree` don't give their nodes uids (generic instances have none).
 - [ ] Add a `Symbol_Id` for bindings. `Identifier` stores a symbol, not text, so renaming is one write. The checker's symbol stack is the starting point.
 - [ ] Re-bind names to their existing symbols in scope after a text edit.
 
@@ -68,8 +69,9 @@ Guiding rules:
 - [ ] Add a `.Annotation` syntax part (a key plus an optional template) that prints the annotation if present and parses it if it appears.
 - [ ] Report ambiguous syntaxes at load time: two rules that can start the same way in the same place, or a print that doesn't parse back. A cheap version: print a sample tree and parse it back when loading.
 - [ ] Add a lexer pass into SoA tokens (`kind`, `start`, `atom`) so backtracking only resets a token index.
-- [ ] Compute first-token sets per kind, so `parse_kinds` dispatches by table lookup instead of trying every kind.
-- [ ] Keep the old `column()` value instead of scanning back to the line start on every call.
+- [x] First-byte sets per kind (`compute_first_bytes`), so `parse_kinds` skips kinds that can't start with the next byte. A kind that is skipped also skips its "expected" notes, so a parse that reports anything is run again unfiltered: the messages are the same as before. About 30% faster.
+- [x] Parsing: a rule's first byte and, for operators, the byte after its left operand (`Syntax.first`, `Syntax.follow`) decide whether to try it. A 5 KB program took 39,000 rule attempts for 3,300 nodes; now 3,700. Parse time 4.4 ms -> 1.2 ms (`odin test meta -o:speed -define:BENCH=true -define:ODIN_TEST_NAMES=meta.bench_pipeline`). A memo of failed rules was tried and got 0 hits on the showcase in all 9 views, so it was left out: try one again only if a syntax makes the attempts per node climb (the `func` view is highest, about 17 per node, against 4 to 6 in the others).
+- [x] `column()` scans back to the line start, but only once per list item in indentation layouts: measured, not worth caching.
 - [x] A list printed with a separator before every item (`list+' '`), so the `.func` and Lisp forms of a call with no arguments don't end in a space.
 
 ## 5. Parser errors
@@ -87,19 +89,61 @@ Guiding rules:
 - [x] Types (`int`, `bool`, `string`), typed parameters and results, every expression's type in `tree.types`. Errors for operands, conditions, assignments, arguments, returns, and a result missing on some path.
 - [ ] Use before declaration at file scope: variables are visible from where they're declared, unlike procedures.
 - [ ] Warnings (unused variables and imports) with a severity on `Diagnostic`.
-- [ ] Describe packages in data (a `.func` file of declarations) instead of the `KNOWN_PACKAGES` table.
+- [x] Packages written in funC: `import "vendor:name"` (lang/packages.odin), from `packages` folders in func.project or `vendor/` in the sources.
+- [ ] Move `core:fmt` out of `KNOWN_PACKAGES` into a package too (needs variadic procedures).
+
+## 6b. Language features
+
+- [x] Types as `u32` ids into a `#soa` table in the tree (`lang/types.odin`): primitives, arrays, `#soa` arrays, slices, pointers, procedures, structs, unions, enums, bit_sets, distinct types, aliases.
+- [x] Untyped literals take the type their context asks for (a hint passed down while checking), so `x: f32 = 1` and `x * 2` need no casts.
+- [x] Generic procedures by instantiation (`lang/check_generics.odin`): a call binds each `$T` from its arguments and checks a copy of the declaration. Instances live in `tree.instances`, not in the file.
+- [x] Implicit conversions (a value stored in a union) are recorded per node in `tree.targets`; what a call is, in `tree.calls`.
+- [x] A declared type's fields and members are resolved after all type names, and constants before types, so any order works at file scope.
+- [x] Slice literals: the elements go in an array declared at the top of the procedure (C89), the slice points into it. `nil` is the empty slice.
+- [x] `[dynamic]T` with `append`, `pop`, `clear`, `len`, `cap`, `make`, `delete`, literals; indexing and slicing like a slice.
+- [x] `Allocator`: all zero is the heap; `arena_allocator`, `arena_reset`, `arena_destroy`; passed to `new`, `make`, `free`, `delete`.
+- [ ] Allocators written in funC (a procedure type for allocate and release), a `context` that carries the default one.
+- [x] `reserve`, `resize`, `inject_at`, `ordered_remove`, `unordered_remove`, `append` of several values. Builtins are one table (`BUILTINS`: arity, `on_array`) shared by the checker and backends.
+- [ ] `append` of a slice (`append(&a, ..items)`).
+- [x] Directives: one node kind (`#assert(x)` alone, `#name(args) decl` attached), one registry (`DIRECTIVES`, `lang/directives.odin`). See [DESIGN.md](DESIGN.md).
+- [x] `#macro` (lang/macros.odin): procedures expanded by substitution on the tree, hygienic locals, expression and statement forms, nesting. See [DESIGN.md](DESIGN.md).
+- [x] `#meta` (meta/meta.odin): a procedure compiled with the C89 backend and run by tcc at build time; what it prints is parsed as declarations and tagged `#generated("name")`. Cached by the hash of the C. Off unless `meta = on`.
+- [x] `func.project` (lang/project.odin): views offered, extra syntax directories, `meta`, `meta.disable`, `tcc`. Read by the CLI (`--meta` forces metaprograms on) and the LSP (per document, live when the file is edited).
+- [x] `funC expand <file> [<syntax>]`: the program with macros expanded and generated declarations in place.
+- [ ] `#run` in expressions (compile-time values), `#code` quoting for `#meta`, reflection (`#fields`), macro-name lookup at the definition site (needs `Symbol_Id`).
+- [ ] Spans of expanded nodes all point at the call (or the `#meta`); a macro's own mistakes show there. Map them to the macro body with a "in this expansion of" note.
+- [ ] An editor view of the expanded program (a virtual document), and `func.project` per-file narrowing (`#views(...)`).
+- [x] Bindings: `#foreign("header.h"[, "c_name"])` on procedures, structs and constants, `#link("lib")`, `cstring`, constant struct initializers at file scope. `vendor/raylib.fodin` binds raylib; `examples/flappy` is a game made with it. See [DESIGN.md](DESIGN.md).
+- [x] `funC build` and `funC run`: C89 -> zig/gcc/clang/tcc -> executable, with the project's `include`, `libs`, `sources`, `flags`, `cc`.
+- [ ] Bindings: variadic C functions, callbacks, opaque pointers, `#packed`, `#align`, qualified names (`rl.Color` in a type), platform conditions in a package, a header-to-binding generator.
+- [ ] More directives: `#deprecated` (needs warning severity), `#link_name`, `#foreign`, `#packed`, `#align`, `#test`.
+- [ ] Multiple return values (a generated struct per result shape), `or_return`.
+- [ ] `map`.
+- [ ] Generic structs (`Pair :: struct($A, $B)`), explicit `$T: typeid` parameters, `where` clauses.
+- [x] Named fields in literals (`Point{y = 1, x = 2}`, `FieldInit`), in any order; a literal helper per field order in C89.
+- [ ] `using`, implicit `.Member` selectors, enum names when printing.
+- [ ] Local constants and types, nested procedures, procedure literals.
+- [x] `i64` and `u64`, which C89 only has as an extension: a typedef behind `__extension__` (GCC, Clang) or `__int64` (MSVC), literals built from two halves, a helper to print them.
+- [x] `string` is Odin's: bytes and a length, no 0 at the end. `len`, `s[i]` (a `u8`), `s[a:b]`, `==` `<` and friends, `for b in s`.
+- [x] A syntax names the primitive types its own way (`type.f64 = double`); parsing maps them back.
+- [ ] Strings: runes (`for r in s` over UTF-8), `string` conversions, concatenation.
+- [ ] Native rules in the C, Lisp, Lua, Python and Haskell syntaxes for the newer kinds, where today they print in the tree form.
+- [ ] Report errors inside an instantiated generic once, not once per instance.
 
 ## 7. Backends
 
-- [x] C89 (`backends/c89/`): prototypes first, file-scope initializers inlined down to constant expressions, a nested scope per local variable (C89 has no declarations after statements), every operation parenthesized, `long` for int, `strcmp` for string equality, printing by type, names that collide with C get a `_`. [examples/fizzbuzz.func](examples/fizzbuzz.func) builds with `-std=c89 -pedantic -Wall -Wextra -Werror` and runs.
-- [ ] A test that compiles the output with a C compiler when one is on the PATH.
+- [x] C89 (`backends/c89/`): prototypes first, file-scope initializers inlined down to constant expressions, a nested scope per local variable (C89 has no declarations after statements), every operation parenthesized, `long` for int, a `{data, length}` struct for strings, printing by type, names that collide with C get a `_`. [examples/fizzbuzz.func](examples/fizzbuzz.func) builds with `-std=c89 -pedantic -Wall -Wextra -Werror` and runs.
+- [x] Tests that build the output as strict C89 with a C compiler when one is on the PATH, run it and compare what it prints (`backends/c89/features_test.odin`).
+- [x] Arrays, slices, `#soa`, unions, literals and generics become structs and generated functions, declared in the order C needs; every local and parameter is `(void)`-ed so `-Werror` never trips on an unused one.
 - [ ] A small backend interface (`generate(tree, root, diagnostics) -> text`) once there is a second backend.
 
 ## 8. Render output
 
-- [ ] Have the printer emit `Render { text, runs, lines, decorations }`.
-- [ ] `runs`: sorted `{offset, node uid, syntax part}`. Cursor to node is a binary search; node to range uses the same table.
-- [ ] `lines`: line start offsets, used to convert to LSP line/column (UTF-16 only at the LSP boundary).
+- [x] `render_tree` gives `Render { text, runs, by_node, lines }` (`lang/runs.odin`); `print_tree` is the same printer without the bookkeeping.
+- [x] `runs`: `{start, end, node, parent}` in print order. `node_at` (cursor to node) is a binary search plus a walk up the parents; `node_range` (node to range) is one array lookup.
+- [x] `lines`: line start offsets; `offset_position` gives line and byte column (UTF-16 only at the LSP boundary).
+- [ ] Use it in the LSP: hover, go to definition and selection ranges in a *view* (the virtual documents).
+- [ ] `decorations`, and a syntax part in each run (for annotations and highlighting by part).
 
 ## 9. Views and plugins
 

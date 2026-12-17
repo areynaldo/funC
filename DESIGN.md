@@ -1,0 +1,73 @@
+# Design: extension points
+
+The core stays small and fixed. Everything that grows the language goes through one of four doors, and each door is a table or a single node kind, never a new code path in the parser, printer or backends.
+
+| Door | Where | Adding to it |
+| --- | --- | --- |
+| Node kind | `Node_Kind`, `KIND_NAMES`, `FIELDS` | A row in each table, a rule in `func.syntax` (the tree form every syntax falls back to), a case in `check` and in each backend. |
+| Builtin procedure | `BUILTINS` (`check.odin`) | A row (name, arity, `on_array`), a case in `check_builtin`, a case in a backend's `builtin_value`. |
+| Directive / annotation | `DIRECTIVES` (`directives.odin`) | A row (name, what it may be attached to, arity, check procedure). No node kind, no syntax change. |
+| Syntax | `syntaxes/*.syntax` | A file. Kinds it doesn't spell print as the tree form. |
+
+## Directives (done)
+
+`Directive` is one node kind: `name`, `arguments`, optional `target`. Standing alone (`#assert(N > 0)`) or in front of a declaration or statement (`#name(args) decl`) is the same node, so there is one path through every pass. `unwrap` and `list_unwrapped` strip them, so passes that look for declarations by kind never see a wrapper. A directive can wrap a directive.
+
+Planned directives, each one row:
+
+- `#assert` (done), `#deprecated("why")`, `#link_name("c_name")`, `#export`, `#inline`, `#test`.
+- Anything a plugin wants to store: until annotation tables exist (TODO step 3), an unknown directive is an error; afterwards it is kept as data and a pass may claim it.
+
+## Multiple results and `or_return` (next)
+
+- A procedure's `result` becomes a list (Odin's `-> (int, bool)`). One result stays one result: the list has a single item, no special case.
+- The checker gives a procedure a *tuple type*: a `Type_Kind.Tuple` interned like procedure types (`type_lists` already stores counted lists of types).
+- C89: one generated struct per tuple shape (`funC_Tuple_int_bool { f0, f1 }`), exactly how arrays and slices already become structs. A call used as a value is an error unless it is the right-hand side of `a, b := f()` or an `or_return` operand.
+- `x := f() or_return`: a new unary-ish kind `OrReturn(operand)`. It checks that the last result of `f` is a bool or an error-like union/enum zero value, and that the enclosing procedure's last result has the same type. Backend: temporary, test, `return` of the zero values plus the failure value, running the pending defers (the same `emit_defers` the `return` statement uses).
+
+## Macros and metaprogramming (done, first version)
+
+The rule: **no second language.** Anything that runs or expands at compile time is written in funC, in the same syntax, in every view. Code is never built out of strings of text, except by an explicit `#meta` escape hatch.
+
+1. **`#macro` (lang/macros.odin)**: an ordinary procedure whose call is replaced by its body, arguments put in. A body that is one `return value` is an expression macro; any other body is a statement macro, called on a line of its own. Arguments are pieces of the tree, not values (precedence is kept, and `twice(next())` calls `next` twice, as in Nim templates). Variables the macro declares get a fresh name per expansion (`t__1`), so they can't capture the caller's; everything else is the caller's. Macros nest, and expand to a fixed point with a depth limit. It happens on the tree before checking (`expand_macros`), the file as written is untouched, and no compiler is needed.
+2. **`#meta` (meta/meta.odin)**: a procedure that runs at build time and *prints declarations*. The program it needs (imports, and the constants, types, procedures it uses, transitively) is made the `main` of a program, compiled by the C89 backend, and run with tcc; the output is parsed as Odin-view declarations and added to the file. Each generated declaration is wrapped as `#generated("name") declaration`, so every view of the expanded program says where it came from, and pasting it into the file freezes it. Results are cached by the hash of the C that ran.
+3. **Trust.** `#meta` runs native code, so it is off until the project says `meta = on` (`func.project`, lang/project.odin), and an editor never turns it on by opening a file. `meta.disable = name` skips one. A diagnostic at the `#meta` says why it didn't run.
+4. **The project file** (`func.project`, found by walking up from a file) is parsed by the core library, so the CLI and the language server read it identically: which views are offered (the core views rust, lua, python, go, odin and the tree form can't be turned off), extra syntax directories, `meta`, `tcc`.
+
+Next, in the same spirit:
+
+- **Compile-time evaluation as expressions** (`N :: #run compute(10)`, Zig's `comptime`, Jai's `#run`): run a procedure with tcc and splice the result back as a literal. Needs expression-level directives.
+- **Quote instead of print**: a `#meta` that builds declarations by quoting funC code (`#code { ... }` with splices) and returning tree nodes, so it can't print nonsense. Needs a node-builder interface from the C program back to the host (or a tree serialization both sides share).
+- **Reflection** (`#fields(T)`, `type_name(T)`) for generating code per type, once types are queryable as data.
+- **Hygiene for names a macro uses**: look them up where the macro was defined (needs `Symbol_Id`, TODO step 2).
+- Syntax macros (a user's own syntax for a construct) are `.syntax` files plus a macro: unchanged from before.
+
+## Bindings (done, first version)
+
+Odin's way: a binding is a package written in the language, not a generated blob and not a table in the compiler.
+
+- **`#foreign("raylib.h") InitWindow :: proc(width: int, height: int, title: cstring) {}`** says a procedure, a struct or a constant is declared by a C header. The body is empty (every view can write that; Odin's `---` would need a new syntax part). The generated C includes the header once and writes nothing for the declaration: no prototype, no typedef, no renamed name. A second argument names the C symbol: `#foreign("raylib.h", "TextFormat") FormatInt :: proc(...)` (Odin's `link_name`). Declaring a struct or a constant is how funC learns its fields and type; the header stays the truth (raylib's `RED` is a macro, and the generated C uses it).
+- **`#link("raylib")`** says what to link. The project says where things are (`include`, `libs`, `sources`, `flags`, `cc`), because that differs per machine.
+- **`cstring`** is C's `const char *`. A string literal is a cstring where one is asked for, a `string` value never is (a `string` has no 0 at the end).
+- **`import "vendor:raylib"`** brings in the declarations of `raylib.fodin` (any view's extension) from the project's `packages` folders, then from `vendor/` in funC's sources (built in with `#load_directory`). Names come in as written, unqualified (a type can't be written `rl.Color` in any syntax yet). A package is ordinary funC: it can have procedures, constants, macros, even `#meta`.
+- **`funC build file [-o out]` and `funC run file`** generate C89, find a C compiler (the project's `cc`, else zig, gcc, clang, cc, tcc) and link. A program that calls C is built as GNU C99 (headers are not C89 and `bool` is C99); one that doesn't stays strict C89.
+- **Struct layout** is C's by construction. Foreign structs aren't redefined at all.
+
+Not yet: variadic C functions (raylib's `TextFormat` is bound as the one-integer form), `#packed` and `#align(n)`, callbacks (a procedure value passed to C), pointers to opaque types, `[^]T` multi-pointers, generating a binding from a header, qualified names (`rl.InitWindow`), platform conditions inside a package (`#link` of system libraries lives in the project's `flags`).
+
+## Style
+
+Taken from TigerStyle, rxi, Ryan Fleury and gingerbill, and kept only where it paid off here:
+
+- **Full names**, qualifiers last (`bounds_checks`, `type_definitions`). Single letters only for loop counters and `a, b` in a comparison. The generator is `generator`, not `g`.
+- **Data first.** Nodes are one `#soa` array indexed by `Node_Id`, children are indices, lists are count-prefixed runs in one array. No pointers between nodes, nothing to free one by one: a tree is one arena.
+- **Lifetimes by arena.** The caller passes the allocator or the tree owns it; temporaries live in a scratch arena that is released when the procedure returns.
+- **One path.** Parsing, printing, checking and rendering walk `FIELDS[kind]` rather than a case per node kind. A parse that fails is run again unfiltered instead of keeping a second error-reporting parser.
+- **Measure, don't guess.** `odin test lang -o:speed -define:BENCH=true` and `odin test meta -o:speed -define:BENCH=true` time the phases. Counting rule attempts showed 39,000 tries for 3,300 successes in a 5 KB file, nearly all of them operator rules tried after every operand. Checking the next byte against what an operator can start with made parsing 3x faster (4.4 ms to 1.4 ms) without changing a result.
+- **Long procedures** are left alone where they are one flat `switch` or table (`load_rule`, `main`, `handle`): splitting them would add names and no clarity. Anything with nested state gets split.
+
+## Not doing (yet)
+
+- 64-bit integers: needs a decision on `long long` in C89 (an extension). Probably `#if`-selected by a target setting once `#if` exists.
+- `map`: a generated hash table per key/value pair like arrays and slices; wait for generic structs so the runtime part can be written in funC itself.
+- Procedure literals and nested procedures: lambda lifting in the C89 backend (closures would be a separate feature; non-capturing literals are plain functions).
