@@ -566,13 +566,30 @@ Directive_Rule :: struct {
 // The tree has no pipes and no methods: only the syntax does. It starts with `first`, the first item of the
 // kind's list, so it continues an expression the way a call does. It is written in place of the usual rule
 // when the `when` clause holds (`when first call`: the first item is a call; no clause: it is only ever read)
+Guard :: struct {
+	field: i8, // -1: the first item of the list, otherwise the slot of a child
+	kinds: bit_set[Node_Kind],
+}
+
 Alternate :: struct {
 	kind:        Node_Kind,
 	name:        string,
 	parts:       []Syntax_Part,
 	prints:      bool,
-	guard_field: i8, // -1: the first item of the list, otherwise the slot of a child
-	guard:       bit_set[Node_Kind], // the kinds it holds when the rule is written
+	guards:      [dynamic]Guard, // all of them hold when the rule is written
+	not_imported: bool, // `unless imported`: not when the first item is the name of an imported package (`fmt.println(x)` is a call of println)
+}
+
+// is `node` a plain name that an import in the tree gives: `fmt` for `import "core:fmt"`
+names_import :: proc(tree: ^Tree, node: Node_Id) -> bool {
+	if tree.nodes[node].kind != .Identifier do return false
+	name := atom_text(tree, tree.nodes[node].atom)
+	for index in 0 ..< len(tree.nodes) do if tree.nodes[index].kind == .Import {
+		path := atom_text(tree, tree.nodes[index].atom)
+		if cut := strings.last_index_any(path, ":/"); cut >= 0 do path = path[cut + 1:]
+		if path == name do return true
+	}
+	return false
 }
 
 Syntax :: struct {
@@ -772,6 +789,14 @@ print_child :: proc(printer: ^Printer, part: Syntax_Part, child: Node_Id, owner 
 	// a node written in another way that starts with an expression (`a |> f()`) would take whatever
 	// comes before it as its first item, when it is an operand of something
 	if !grouped && PRECEDENCE[owner] > 0 && part.kind == .Slot && find_alternate(printer, printer.tree.nodes[child]) != nil do grouped = true
+	// `a.b(c)` is read as a method call where a spelling like that is: another call of a selection needs the group
+	// (`fmt.println(x)` doesn't, as `fmt` is a package)
+	if !grouped && kind == .Selector && part.kind == .Slot && owner in printer.syntax.has_alternate {
+		for alternate in printer.syntax.alternates do if alternate.kind == owner && alternate.not_imported {
+			if !names_import(printer.tree, Node_Id(printer.tree.nodes[child].slots[0])) do grouped = true
+			break
+		}
+	}
 	if grouped do strings.write_string(&printer.output, printer.syntax.group_open)
 	print_node(printer, child)
 	if grouped do strings.write_string(&printer.output, printer.syntax.group_close)
@@ -830,8 +855,13 @@ find_alternate :: proc(printer: ^Printer, node: Node) -> ^Alternate {
 		if alternate.kind != node.kind || !alternate.prints do continue
 		items := list_items(printer.tree, node.slots[alternate.parts[0].slot])
 		if len(items) == 0 do continue
-		target := alternate.guard_field < 0 ? items[0] : Node_Id(node.slots[alternate.guard_field])
-		if printer.tree.nodes[target].kind in alternate.guard do return &alternate
+		if alternate.not_imported && names_import(printer.tree, items[0]) do continue
+		held := true
+		for guard in alternate.guards {
+			target := guard.field < 0 ? items[0] : Node_Id(node.slots[guard.field])
+			if printer.tree.nodes[target].kind not_in guard.kinds do held = false
+		}
+		if held do return &alternate
 	}
 	return nil
 }
@@ -1241,7 +1271,7 @@ parse_rule_from_start :: proc(parser: ^Parser, kind: Node_Kind, first_child: Nod
 			if base_kind not_in (parser.base_grouped ? head.allow : head.bare) do continue
 			state, before, saved_head := save(parser), node, parser.head
 			parser.head, parser.no_postfix = first_child, {kind}
-			if parse_parts(parser, &node, alternate.parts[1:]) {
+			if parse_parts(parser, &node, alternate.parts[1:]) && !(alternate.not_imported && names_import(parser.tree, first_child)) {
 				items := make([dynamic]Node_Id, 0, 4, context.temp_allocator)
 				append(&items, first_child)
 				for item in list_items(parser.tree, node.slots[head.slot]) do append(&items, item)

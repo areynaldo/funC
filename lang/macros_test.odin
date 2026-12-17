@@ -210,14 +210,14 @@ main :: proc() {
 
 @(test)
 test_alternate_spellings :: proc(t: ^testing.T) {
-	source := "package main\nmain :: proc() {\n\ta := add(twice(add(1, 2)), 3)\n\tfmt.println(a)\n}\n"
+	source := "package main\nimport \"core:fmt\"\nmain :: proc() {\n\ta := add(twice(add(1, 2)), 3)\n\tfmt.println(a)\n}\n"
 	func := find_syntax("func")
 	original: Tree
 	tree_init(&original)
 	defer tree_destroy(&original)
 	root, diagnostics := parse(&original, find_syntax("odin"), source)
 	testing.expect_value(t, len(diagnostics), 0)
-	for pair in ([][2]string{{"pipe", "add(1, 2) |> twice() |> add(3)"}, {"method", "1.:add(2).:twice().:add(3)"}}) {
+	for pair in ([][2]string{{"pipe", "add(1, 2) |> twice() |> add(3)"}, {"method", "add(1, 2).twice().add(3)"}}) {
 		name, expected := pair[0], pair[1]
 		syntax := find_syntax(name)
 		testing.expect(t, syntax != nil)

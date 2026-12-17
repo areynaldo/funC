@@ -501,11 +501,22 @@ load_alternate :: proc(loader: ^Syntax_Loader, kind: Node_Kind, name: string, to
 		loader.inherited_alternates -= 1
 		break
 	}
-	rule_tokens := tokens
+	not_imported := false
+	tokens := tokens[:]
+	for token, index in tokens do if token.kind == .Word && token.text == "unless" {
+		if index + 2 != len(tokens) || tokens[index + 1].text != "imported" {
+			loader_error(loader, token.start, token.end, "`unless` is followed by `imported`, last in the rule")
+			return
+		}
+		not_imported = true
+		tokens = tokens[:index]
+		break
+	}
+	rule_tokens := make([dynamic]Rule_Token, loader.temporary)
+	append(&rule_tokens, ..tokens)
 	guard: []Rule_Token
 	for token, index in tokens do if token.kind == .Word && token.text == "when" {
-		rule_tokens = make([dynamic]Rule_Token, loader.temporary)
-		append(&rule_tokens, ..tokens[:index])
+		resize(&rule_tokens, index)
 		guard = tokens[index + 1:]
 		break
 	}
@@ -514,31 +525,37 @@ load_alternate :: proc(loader: ^Syntax_Loader, kind: Node_Kind, name: string, to
 		loader_error(loader, key_start, key_end, "another way to write `%s` starts with `first`, the item it continues from", KIND_NAMES[kind])
 		return
 	}
-	alternate := Alternate{kind = kind, name = strings.clone(name, loader.arena), parts = parts}
+	alternate := Alternate{kind = kind, name = strings.clone(name, loader.arena), parts = parts, not_imported = not_imported}
 	if guard != nil {
 		fields := FIELDS[kind]
 		alternate.prints = true
-		alternate.guard_field = -2
-		if len(guard) < 2 || guard[0].kind != .Word {
+		alternate.guards = make([dynamic]Guard, loader.arena)
+		if len(guard) < 2 {
 			loader_error(loader, key_start, key_end, "`when` is followed by a field and the kinds it must hold, like `when first call`")
 			return
 		}
-		if guard[0].text == "first" {
-			alternate.guard_field = -1
-		} else {
-			for field in fields do if field.name == guard[0].text && field.kind == .Child do alternate.guard_field = i8(field.slot)
-		}
-		if alternate.guard_field == -2 {
-			loader_error(loader, guard[0].start, guard[0].end, "`%s` is not `first` or a child of `%s`", guard[0].text, KIND_NAMES[kind])
-			return
-		}
-		for token in guard[1:] {
-			held, known := kind_by_name(token.text)
-			if token.kind != .Word || !known {
-				loader_error(loader, token.start, token.end, "`%s` is not a kind", token.text)
+		// `when first id call function id`: a field, its kinds, and another field and its kinds
+		for token in guard {
+			if token.kind != .Word {
+				loader_error(loader, token.start, token.end, "`%s` is not a field or a kind", token.text)
 				return
 			}
-			alternate.guard += {held}
+			held, is_kind := kind_by_name(token.text)
+			if !is_kind {
+				field := i8(-2)
+				if token.text == "first" do field = -1
+				else do for candidate in fields do if candidate.name == token.text && candidate.kind == .Child do field = i8(candidate.slot)
+				if field == -2 {
+					loader_error(loader, token.start, token.end, "`%s` is not `first`, a child of `%s` or a kind", token.text, KIND_NAMES[kind])
+					return
+				}
+				append(&alternate.guards, Guard{field = field})
+			} else if len(alternate.guards) == 0 {
+				loader_error(loader, token.start, token.end, "`when` starts with a field: `first` or a child of `%s`", KIND_NAMES[kind])
+				return
+			} else {
+				alternate.guards[len(alternate.guards) - 1].kinds += {held}
+			}
 		}
 	}
 	append(&loader.syntax.alternates, alternate)

@@ -107,11 +107,11 @@ Tests: `odin test lang`, `odin test backends/c89` (builds and runs the output wi
 ## Another spelling for a kind (`kind.name = ...`)
 
 A syntax can write a kind a second way without the language knowing anything about it. `pipe.syntax` and
-`method.syntax` do this for the call: `a |> f(b)` and `a.:f(b)` are both `f(a, b)`.
+`method.syntax` do this for the call: `a |> f(b)` and `a.f(b)` are both `f(a, b)`.
 
     extends   = odin                                           # start from another syntax, change only what differs
     call.pipe = first ' |> ' function '(' rest*', ' ')' when first call
 
 `first` is the first item of the list and `rest` the others. `when first call` (or `when function id`, a field name)
 says when to print it this way; without `when` the spelling is only read. Only a kind that continues an
-expression (a call, a selection, an index) can have one. The name after the dot is yours: nothing implements `pipe`.
+expression (a call, a selection, an index) can have one. Several `when` fields can be given (`when first id call function id`), and `unless imported` keeps a package name (`fmt` in `fmt.println(x)`) from being read as the first argument. The name after the dot is yours: nothing implements `pipe`.
