@@ -230,6 +230,23 @@ any_byte :: proc(set: ^Byte_Set) {
 // next. Worked out by iterating to a fixed point, because a rule starts with whatever its first
 // slot's kinds start with. Anything that can't be told (a rule that may be empty) allows every byte.
 compute_first_bytes :: proc(syntax: ^Syntax) {
+	for kind in Node_Kind {
+		syntax.lead[kind], syntax.lead_after_name[kind], syntax.lead_in_line[kind], syntax.lead_type_then[kind] = "", "", "", ""
+		rule := syntax.rules[kind]
+		if len(rule) > 1 && rule[0].kind == .Name && rule[1].kind == .Literal && !is_postfix(kind, rule) {
+			after := strings.trim_space(rule[1].text)
+			// only text that can't be taken for part of the name: a symbol, not a word that follows it
+			if after != "" && !is_word(after[0]) do syntax.lead_after_name[kind] = after
+		}
+		if len(rule) > 1 && rule[0].kind == .Slot && rule[1].kind == .Literal && !is_postfix(kind, rule) {
+			text := rule[1].text
+			trimmed := strings.trim_space(text)
+			// an operator after an expression, as an assignment has: `x += 1` has to have its ` += ` on the line
+			if trimmed != "" && !is_word(trimmed[0]) && strings.has_prefix(text, " ") && strings.has_suffix(text, " ") && kind != .CompositeLiteral do syntax.lead_in_line[kind] = text
+			if kind == .CompositeLiteral && trimmed != "" && !strings.has_prefix(text, " ") do syntax.lead_type_then[kind] = text
+		}
+		if len(rule) > 0 && rule[0].kind == .Literal && !is_postfix(kind, rule) do syntax.lead[kind] = strings.trim_left_space(rule[0].text)
+	}
 	// the bytes `parts` can begin with, and whether they can match nothing at all
 	first_of :: proc(syntax: ^Syntax, parts: []Syntax_Part, set: ^Byte_Set) -> (nullable: bool) {
 		add_text :: proc(set: ^Byte_Set, text: string) -> (nullable: bool) {

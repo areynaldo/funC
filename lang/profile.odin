@@ -42,6 +42,16 @@ Zone_Total :: struct {
 
 zone_totals: [Zone]Zone_Total
 
+// how many times each kind of rule was tried and how many succeeded: the kinds that are tried a lot and fail are the ones to make cheaper
+rule_tries: [Node_Kind][2]int
+
+rule_tried :: #force_inline proc(kind: Node_Kind, ok: bool) {
+	when PROFILE {
+		rule_tries[kind][0] += 1
+		if ok do rule_tries[kind][1] += 1
+	}
+}
+
 @(deferred_out = zone_stop)
 zone :: #force_inline proc(which: Zone) -> (Zone, u64) {
 	when PROFILE {
@@ -60,6 +70,7 @@ zone_stop :: #force_inline proc(which: Zone, started: u64) {
 
 profile_reset :: proc() {
 	zone_totals = {}
+	rule_tries = {}
 }
 
 // the zones, the longest first. `seconds` is how long the whole measured run took, which turns cycles
@@ -81,6 +92,16 @@ profile_report :: proc(seconds: f64, allocator := context.temp_allocator) -> str
 		if entry.calls == 0 do continue
 		milliseconds := seconds * 1000 * f64(entry.cycles) / f64(max(total, 1))
 		fmt.sbprintfln(&builder, "%-14v %10d %10.3f %7.1f%% %10.0f", which, entry.calls, milliseconds, 100 * f64(entry.cycles) / f64(max(total, 1)), milliseconds * 1e6 / f64(entry.calls))
+	}
+	// the rules tried most, with how many of the tries matched
+	kinds: [len(Node_Kind)]Node_Kind
+	for kind, index in Node_Kind do kinds[index] = kind
+	slice.sort_by(kinds[:], proc(a, b: Node_Kind) -> bool {return rule_tries[a][0] > rule_tries[b][0]})
+	fmt.sbprintfln(&builder, "\n%-22s %10s %10s %7s", "rule", "tried", "matched", "hit")
+	for kind in kinds[:12] {
+		tries := rule_tries[kind]
+		if tries[0] == 0 do continue
+		fmt.sbprintfln(&builder, "%-22s %10d %10d %6.0f%%", KIND_NAMES[kind], tries[0], tries[1], 100 * f64(tries[1]) / f64(tries[0]))
 	}
 	return strings.to_string(builder)
 }

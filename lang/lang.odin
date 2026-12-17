@@ -617,6 +617,10 @@ Syntax :: struct {
 	// the kinds that begin with a node of their own, `continues` the postfix ones (see is_postfix);
 	// `plain` and `postfix` are all of each, for when there is no byte to go by
 	starts:      [256]bit_set[Node_Kind],
+	lead_after_name: [Node_Kind]string, // a rule that opens with a name and then text (`name := value`): the text, which tells it from the others that open with a name
+	lead_in_line: [Node_Kind]string, // a rule that opens with an expression and then text (`target = value`): the text, which has to be on the same line
+	lead_type_then: [Node_Kind]string, // a rule that opens with a type and then text (`Point{...}`)
+	lead:        [Node_Kind]string, // the text a rule opens with, when it opens with a literal: `(call ` in the tree form, where every rule starts with `(`
 	continues:   [256]bit_set[Node_Kind],
 	plain:       bit_set[Node_Kind],
 	postfix:     bit_set[Node_Kind],
@@ -880,6 +884,15 @@ find_alternate :: proc(printer: ^Printer, node: Node) -> ^Alternate {
 	return default_alternate(printer.tree, printer.syntax, node)
 }
 
+// what a spelling says about its own children (`when function id`) is also what it can be read as: `a.b.c(d)` is the call
+// of `c` with `a.b`, not of `b.c` with `a`
+child_guards_hold :: proc(tree: ^Tree, alternate: Alternate, node: Node) -> bool {
+	for guard in alternate.guards do if guard.field >= 0 {
+		if tree.nodes[Node_Id(node.slots[guard.field])].kind not_in guard.kinds do return false
+	}
+	return true
+}
+
 // the spelling this syntax chooses for a node by itself, from what its `when` says: no mark involved
 default_alternate :: proc(tree: ^Tree, syntax: ^Syntax, node: Node) -> ^Alternate {
 	if node.kind not_in syntax.has_alternate do return nil
@@ -1003,6 +1016,7 @@ Parser :: struct {
 	// everything that would have been accepted at the furthest position any rule reached:
 	// that's where the real mistake is
 	fail_position:  int,
+	peeked:         int, // where the last peek_byte found the next byte, past the spaces
 	fail_rule:      Node_Kind, // the innermost rule open where it failed, and how deep that was
 	fail_depth:     int,
 	rule:           Node_Kind, // the rule being read now
@@ -1355,7 +1369,7 @@ parse_rule_from_start :: proc(parser: ^Parser, kind: Node_Kind, first_child: Nod
 			if base_kind not_in (parser.base_grouped ? head.allow : head.bare) do continue
 			state, before, saved_head := save(parser), node, parser.head
 			parser.head, parser.no_postfix = first_child, {kind}
-			if parse_parts(parser, &node, alternate.parts[1:]) && !(alternate.not_imported && names_import(parser.tree, first_child)) {
+			if parse_parts(parser, &node, alternate.parts[1:]) && !(alternate.not_imported && names_import(parser.tree, first_child)) && child_guards_hold(parser.tree, alternate, node) {
 				items := make([dynamic]Node_Id, 0, 4, context.temp_allocator)
 				append(&items, first_child)
 				for item in list_items(parser.tree, node.slots[head.slot]) do append(&items, item)
@@ -1381,7 +1395,11 @@ parse_rule_from_start :: proc(parser: ^Parser, kind: Node_Kind, first_child: Nod
 		restore(parser, state)
 		node = before
 	}
-	if !spelled && !parse_parts(parser, &node, rule[start_index:]) do return 0, false
+	if !spelled && !parse_parts(parser, &node, rule[start_index:]) {
+		rule_tried(kind, false)
+		return 0, false
+	}
+	rule_tried(kind, true)
 	// `(call ...)~pipe`: which spelling the node was written in, in a syntax that keeps the mark
 	if parser.syntax.mark != "" && strings.has_prefix(parser.source[parser.position:], parser.syntax.mark) {
 		start := parser.position + len(parser.syntax.mark)
@@ -1668,6 +1686,7 @@ peek_byte :: proc(parser: ^Parser) -> (next: u8, at_end: bool) {
 	zone(.Peek_Byte)
 	position, tokens := parser.position, len(parser.tree.tokens)
 	skip_space(parser)
+	parser.peeked = parser.position
 	at_end = parser.position >= len(parser.source)
 	if !at_end do next = parser.source[parser.position]
 	parser.position = position
@@ -1691,7 +1710,35 @@ parse_kinds :: proc(parser: ^Parser, allow, bare: bit_set[Node_Kind]) -> (Node_I
 	next, at_end := peek_byte(parser)
 	candidates := bare & (parser.filter && !at_end ? parser.syntax.starts[next] : parser.syntax.plain)
 	if parser.no_composite do candidates -= {.CompositeLiteral}
+	ahead := parser.peeked
 	for kind in candidates {
+		// a rule that opens with text the source doesn't have there can't match; a failure that is reported is read again without this
+		if parser.filter && !at_end {
+			if lead := parser.syntax.lead[kind]; lead != "" && !strings.has_prefix(parser.source[ahead:], lead) do continue
+			if after := parser.syntax.lead_after_name[kind]; after != "" {
+				end := ahead
+				for end < len(parser.source) && is_word(parser.source[end]) do end += 1
+				for end < len(parser.source) && (parser.source[end] == ' ' || parser.source[end] == '\t') do end += 1
+				if !strings.has_prefix(parser.source[end:], after) do continue
+			}
+			if rule := parser.syntax.rules[kind]; len(rule) > 0 && rule[0].kind == .Float {
+				// digits, a point, a digit: the only way a number is a float
+				end := ahead
+				for end < len(parser.source) && parser.source[end] >= '0' && parser.source[end] <= '9' do end += 1
+				if end == ahead || end + 1 >= len(parser.source) || parser.source[end] != '.' || parser.source[end + 1] < '0' || parser.source[end + 1] > '9' do continue
+			}
+			if text := parser.syntax.lead_in_line[kind]; text != "" && parser.syntax.layout != .Free {
+				end := strings.index_byte(parser.source[ahead:], '\n')
+				if !strings.contains(end < 0 ? parser.source[ahead:] : parser.source[ahead:ahead + end], text) do continue
+			}
+			if text := parser.syntax.lead_type_then[kind]; text != "" {
+				// a type is written with whatever the syntax likes (`[]int`, `Vec<i32>`, `{int}`): the text has to come
+				// before the end of the line, an `=` or a `;`
+				end := ahead
+				for end < len(parser.source) && parser.source[end] != text[0] && parser.source[end] != '\n' && parser.source[end] != ';' && parser.source[end] != '=' do end += 1
+				if !strings.has_prefix(parser.source[end:], text) do continue
+			}
+		}
 		state := save(parser)
 		if node_id, ok := parse_rule(parser, kind, 0); ok {
 			result, found = node_id, true
