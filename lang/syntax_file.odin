@@ -34,6 +34,7 @@ Syntax_Loader :: struct {
 	temporary:   runtime.Allocator, // scratch: what loading needs only while it runs
 	output:      runtime.Allocator, // the caller's: diagnostics and their messages
 	diagnostics: [dynamic]Diagnostic,
+	inherited_directives, inherited_alternates: int, // how many of the syntax's are the parent's: a file can replace those
 }
 
 loader_error :: proc(loader: ^Syntax_Loader, start, end: int, format: string, args: ..any) {
@@ -64,7 +65,14 @@ load_syntax :: proc(syntax: ^Syntax, text: string, allocator := context.temp_all
 	syntax.skin_names = make(map[string]string, loader.arena)
 	syntax.skins = make(map[string]string, loader.arena)
 	syntax.directives = make([dynamic]Directive_Rule, loader.arena)
+	syntax.alternates = make([dynamic]Alternate, loader.arena)
 	syntax.spacing = 1
+
+	// `extends = odin`: start from another syntax's rules and settings, and say only what differs
+	if parent_name, line_start, line_end, extends := find_extends(loader.source); extends {
+		if parent := find_syntax(parent_name); parent != nil do inherit(&loader, parent)
+		else do loader_error(&loader, line_start, line_end, "no syntax named `%s` to extend (it has to be loaded before this one)", parent_name)
+	}
 
 	defined: bit_set[Node_Kind]
 	for line_start := 0; line_start < len(loader.source); {
@@ -81,7 +89,7 @@ load_syntax :: proc(syntax: ^Syntax, text: string, allocator := context.temp_all
 	// Those rules are delimited at both ends, so they read back in any syntax
 	tree_form := find_syntax("func")
 	for _, kind in FIELDS {
-		if kind == .None || kind == .Unparsed || kind in defined do continue
+		if kind == .None || kind == .Unparsed || kind in defined || len(syntax.rules[kind]) > 0 do continue
 		if tree_form != nil && tree_form != syntax && syntax.name != "func" {
 			syntax.rules[kind] = clone_parts(tree_form.rules[kind], loader.arena)
 			// the tree form is free layout: its closing `)` can follow the last line of a list. Where lines matter,
@@ -105,11 +113,55 @@ load_syntax :: proc(syntax: ^Syntax, text: string, allocator := context.temp_all
 			loader_error(&loader, 0, 0, "missing a rule for `%s`: the tree form needs every kind", KIND_NAMES[kind])
 		}
 	}
+	syntax.has_alternate = {}
+	for alternate in syntax.alternates do syntax.has_alternate += {alternate.kind}
+	for alternate in syntax.alternates do if !is_postfix(alternate.kind, syntax.rules[alternate.kind]) {
+		loader_error(&loader, 0, 0, "`%s.%s`: only a kind that continues an expression (a call, a selection, an index) can be written another way", KIND_NAMES[alternate.kind], alternate.name)
+	}
 	// what precedence or a `!` wraps children in, unless the file says otherwise
 	if syntax.group_open == "" do syntax.group_open, syntax.group_close = "(", ")"
 	if len(loader.diagnostics) == 0 do apply_precedence(&loader)
 	if len(loader.diagnostics) == 0 do compile_syntax(syntax)
 	return loader.diagnostics
+}
+
+// the value of `extends = name`, and where the line is
+find_extends :: proc(source: string) -> (name: string, start, end: int, found: bool) {
+	for line_start := 0; line_start < len(source); {
+		line_end := strings.index_byte(source[line_start:], '\n')
+		line_end = line_end < 0 ? len(source) : line_start + line_end
+		line := strings.trim_space(source[line_start:line_end])
+		if strings.has_prefix(line, "extends") {
+			rest := strings.trim_space(line[len("extends"):])
+			if strings.has_prefix(rest, "=") do return strings.trim_space(rest[1:]), line_start, line_end, true
+		}
+		line_start = line_end + 1
+	}
+	return
+}
+
+// what a syntax that extends another starts with: its settings, spellings and rules
+inherit :: proc(loader: ^Syntax_Loader, parent: ^Syntax) {
+	syntax := loader.syntax
+	syntax.comment, syntax.layout, syntax.spacing = strings.clone(parent.comment, loader.arena), parent.layout, parent.spacing
+	syntax.group_open, syntax.group_close = strings.clone(parent.group_open, loader.arena), strings.clone(parent.group_close, loader.arena)
+	for kind in Node_Kind do syntax.rules[kind] = clone_parts(parent.rules[kind], loader.arena)
+	for spelling, name in parent.skin_names {
+		syntax.skin_names[strings.clone(spelling, loader.arena)] = strings.clone(name, loader.arena)
+		syntax.skins[strings.clone(name, loader.arena)] = strings.clone(spelling, loader.arena)
+		syntax.reserved[strings.clone(spelling, loader.arena)] = true
+	}
+	for directive in parent.directives {
+		append(&syntax.directives, Directive_Rule{strings.clone(directive.name, loader.arena), clone_parts(directive.parts, loader.arena)})
+	}
+	for alternate in parent.alternates {
+		copied := alternate
+		copied.name = strings.clone(alternate.name, loader.arena)
+		copied.parts = clone_parts(alternate.parts, loader.arena)
+		append(&syntax.alternates, copied)
+	}
+	syntax.has_alternate = parent.has_alternate
+	loader.inherited_directives, loader.inherited_alternates = len(syntax.directives), len(syntax.alternates)
 }
 
 clone_parts :: proc(parts: []Syntax_Part, allocator: runtime.Allocator) -> []Syntax_Part {
@@ -147,21 +199,23 @@ apply_precedence :: proc(loader: ^Syntax_Loader) {
 		if first, ok := edge_part(rule, false); ok && is_open(rule[first]) do open_start += {kind}
 		if last, ok := edge_part(rule, true); ok && is_open(rule[last]) do open_end += {kind}
 	}
-	for &rule, kind in syntax.rules {
+	narrow :: proc(rule: []Syntax_Part, kind: Node_Kind, open_start, open_end: bit_set[Node_Kind]) {
 		precedence := PRECEDENCE[kind]
-		if precedence == 0 do continue
+		if precedence == 0 do return
 		first, has_first := edge_part(rule, false)
 		last, has_last := edge_part(rule, true)
 		for child in EXPRESSION {
 			child_precedence := PRECEDENCE[child]
-			if has_first && (rule[first].kind == .Slot || rule[first].kind == .SlotList) && child in open_end && child_precedence < precedence {
+			if has_first && (rule[first].kind == .Slot || rule[first].kind == .SlotList || rule[first].kind == .Head) && child in open_end && child_precedence < precedence {
 				rule[first].bare -= {child}
 			}
-			if has_last && (rule[last].kind == .Slot || rule[last].kind == .SlotList) && child in open_start && child_precedence <= precedence {
+			if has_last && (rule[last].kind == .Slot || rule[last].kind == .SlotList || rule[last].kind == .Tail) && child in open_start && child_precedence <= precedence {
 				rule[last].bare -= {child}
 			}
 		}
 	}
+	for &rule, kind in syntax.rules do narrow(rule, kind, open_start, open_end)
+	for &alternate in syntax.alternates do narrow(alternate.parts, alternate.kind, open_start, open_end)
 }
 
 merge_bytes :: proc(into: ^Byte_Set, more: Byte_Set) {
@@ -198,10 +252,10 @@ compute_first_bytes :: proc(syntax: ^Syntax) {
 			case .Quoted, .Escaped:
 				set['"'] = true
 				return false
-			case .Slot, .SlotList:
+			case .Slot, .SlotList, .Head, .Tail:
 				for kind in part.allow do merge_bytes(set, syntax.first[kind])
 				if syntax.group_open != "" do add_text(set, syntax.group_open)
-				if part.kind == .Slot do return false
+				if part.kind == .Slot || part.kind == .Head do return false
 				// a list may be empty, and may be written before its first item
 				if part.before || part.wrap do add_text(set, part.text)
 				if part.empty != "" do add_text(set, part.empty)
@@ -239,6 +293,12 @@ compute_first_bytes :: proc(syntax: ^Syntax) {
 		set: Byte_Set
 		if first_of(syntax, rule[1:], &set) do any_byte(&set)
 		syntax.follow[kind] = set
+	}
+	// another way to write a postfix kind continues an expression with its own bytes (`|>` for a pipe)
+	for alternate in syntax.alternates {
+		set: Byte_Set
+		if first_of(syntax, alternate.parts[1:], &set) do any_byte(&set)
+		merge_bytes(&syntax.follow[alternate.kind], set)
 	}
 	// per byte, the kinds that can start with it
 	syntax.plain, syntax.postfix = {}, {}
@@ -295,6 +355,7 @@ compile_syntax :: proc(syntax: ^Syntax) {
 	}
 	for rule in syntax.rules do reserve_rule(syntax, rule)
 	for override in syntax.directives do reserve_rule(syntax, override.parts)
+	for alternate in syntax.alternates do reserve_rule(syntax, alternate.parts)
 }
 
 load_line :: proc(loader: ^Syntax_Loader, line_start, line_end: int, defined: ^bit_set[Node_Kind]) {
@@ -323,6 +384,22 @@ load_line :: proc(loader: ^Syntax_Loader, line_start, line_end: int, defined: ^b
 	}
 
 	syntax := loader.syntax
+	// `call.pipe = first ' |> ' function '(' rest*', ' ')'`: another way to write a kind
+	if dot := strings.index_byte(key, '.'); dot > 0 && !strings.has_prefix(key, "directive.") {
+		kind, is_kind := kind_by_name(key[:dot])
+		name := key[dot + 1:]
+		skin := false
+		for primitive in PRIMITIVE_NAMES do if primitive != "" && primitive == name && key[:dot] == "type" do skin = true
+		if is_kind && !skin {
+			if !all_words(name) || name == "" {
+				loader_error(loader, key_start, key_start + len(key), "a name for another way to write `%s` is one word, like `%s.pipe`", key[:dot], key[:dot])
+				return
+			}
+			tokens, ok := tokenize_rule(loader, value_start, line_start + len(line))
+			if ok do load_alternate(loader, kind, name, tokens, key_start, key_start + len(key))
+			return
+		}
+	}
 	// `directive.macro = '@macro' [newline target]`: how this syntax writes one directive
 	if strings.has_prefix(key, "directive.") {
 		name := key[len("directive."):]
@@ -332,9 +409,15 @@ load_line :: proc(loader: ^Syntax_Loader, line_start, line_end: int, defined: ^b
 			loader_error(loader, key_start, key_start + len(key), "no directive `%s`; the directives are %s", name, strings.join(names[:], ", ", loader.temporary))
 			return
 		}
-		for existing in syntax.directives do if existing.name == name {
-			loader_error(loader, key_start, key_start + len(key), "second rule for `%s`", key)
-			return
+		for index := 0; index < len(syntax.directives); index += 1 {
+			if syntax.directives[index].name != name do continue
+			if index >= loader.inherited_directives {
+				loader_error(loader, key_start, key_start + len(key), "second rule for `%s`", key)
+				return
+			}
+			ordered_remove(&syntax.directives, index) // the parent's spelling is replaced by this one
+			loader.inherited_directives -= 1
+			break
 		}
 		tokens, ok := tokenize_rule(loader, value_start, line_start + len(line))
 		if !ok do return
@@ -354,6 +437,8 @@ load_line :: proc(loader: ^Syntax_Loader, line_start, line_end: int, defined: ^b
 	case "extension":
 		if len(value) < 2 || value[0] != '.' do loader_error(loader, value_start, line_start + len(line), "an extension starts with a dot, like `.fmy`")
 		syntax.extension = value
+	case "extends":
+		// handled before the first line (find_extends)
 	case "comment":
 		syntax.comment = value
 	case "spacing":
@@ -401,6 +486,63 @@ load_line :: proc(loader: ^Syntax_Loader, line_start, line_end: int, defined: ^b
 			strings.join(kinds[:], ", ", loader.temporary),
 		)
 	}
+}
+
+// `call.pipe = first ' |> ' function '(' rest*', ' ')' when first call`
+load_alternate :: proc(loader: ^Syntax_Loader, kind: Node_Kind, name: string, tokens: [dynamic]Rule_Token, key_start, key_end: int) {
+	for index := 0; index < len(loader.syntax.alternates); index += 1 {
+		existing := loader.syntax.alternates[index]
+		if existing.kind != kind || existing.name != name do continue
+		if index >= loader.inherited_alternates {
+			loader_error(loader, key_start, key_end, "second rule for `%s.%s`", KIND_NAMES[kind], name)
+			return
+		}
+		ordered_remove(&loader.syntax.alternates, index) // the parent's is replaced by this one
+		loader.inherited_alternates -= 1
+		break
+	}
+	rule_tokens := tokens
+	guard: []Rule_Token
+	for token, index in tokens do if token.kind == .Word && token.text == "when" {
+		rule_tokens = make([dynamic]Rule_Token, loader.temporary)
+		append(&rule_tokens, ..tokens[:index])
+		guard = tokens[index + 1:]
+		break
+	}
+	parts := load_rule(loader, kind, rule_tokens, key_start, key_end, "", true)
+	if len(parts) == 0 || parts[0].kind != .Head {
+		loader_error(loader, key_start, key_end, "another way to write `%s` starts with `first`, the item it continues from", KIND_NAMES[kind])
+		return
+	}
+	alternate := Alternate{kind = kind, name = strings.clone(name, loader.arena), parts = parts}
+	if guard != nil {
+		fields := FIELDS[kind]
+		alternate.prints = true
+		alternate.guard_field = -2
+		if len(guard) < 2 || guard[0].kind != .Word {
+			loader_error(loader, key_start, key_end, "`when` is followed by a field and the kinds it must hold, like `when first call`")
+			return
+		}
+		if guard[0].text == "first" {
+			alternate.guard_field = -1
+		} else {
+			for field in fields do if field.name == guard[0].text && field.kind == .Child do alternate.guard_field = i8(field.slot)
+		}
+		if alternate.guard_field == -2 {
+			loader_error(loader, guard[0].start, guard[0].end, "`%s` is not `first` or a child of `%s`", guard[0].text, KIND_NAMES[kind])
+			return
+		}
+		for token in guard[1:] {
+			held, known := kind_by_name(token.text)
+			if token.kind != .Word || !known {
+				loader_error(loader, token.start, token.end, "`%s` is not a kind", token.text)
+				return
+			}
+			alternate.guard += {held}
+		}
+	}
+	append(&loader.syntax.alternates, alternate)
+	loader.syntax.has_alternate += {kind}
 }
 
 all_words :: proc(text: string) -> bool {
@@ -460,10 +602,12 @@ tokenize_rule :: proc(loader: ^Syntax_Loader, start, end: int) -> (tokens: [dyna
 }
 
 // `implied` is the name of a directive whose rule spells it out, so the rule doesn't use the `name` field
-load_rule :: proc(loader: ^Syntax_Loader, kind: Node_Kind, tokens: [dynamic]Rule_Token, key_start, key_end: int, implied := "") -> []Syntax_Part {
+// `alternate` is another way to write a kind: it also has `first` and `rest`, the first item of the kind's list and the others
+load_rule :: proc(loader: ^Syntax_Loader, kind: Node_Kind, tokens: [dynamic]Rule_Token, key_start, key_end: int, implied := "", alternate := false) -> []Syntax_Part {
 	parts := make([dynamic]Syntax_Part, loader.arena)
 	fields := FIELDS[kind]
 	uses: [4]int
+	head_uses, tail_uses := 0, 0
 	// the Optional parts of the [ ] groups we're inside, innermost last
 	groups := make([dynamic]int, 0, 4, loader.temporary)
 	for index := 0; index < len(tokens); index += 1 {
@@ -516,7 +660,19 @@ load_rule :: proc(loader: ^Syntax_Loader, kind: Node_Kind, tokens: [dynamic]Rule
 		}
 
 		field_index := -1
-		for field, candidate in fields do if field.name == token.text do field_index = candidate
+		list_role := ""
+		if alternate && (token.text == "first" || token.text == "rest") {
+			for field, candidate in fields do if field.kind == .List {field_index = candidate; break}
+			list_role = token.text
+			if field_index < 0 {
+				loader_error(loader, token.start, token.end, "`%s` has no list, so there is no `%s`", KIND_NAMES[kind], token.text)
+				continue
+			}
+			if list_role == "first" do head_uses += 1
+			else do tail_uses += 1
+		} else {
+			for field, candidate in fields do if field.name == token.text do field_index = candidate
+		}
 		if field_index < 0 {
 			names := make([dynamic]string, 0, len(fields), loader.temporary)
 			for field in fields do append(&names, field.name)
@@ -604,7 +760,14 @@ load_rule :: proc(loader: ^Syntax_Loader, kind: Node_Kind, tokens: [dynamic]Rule
 				part.empty = argument.text
 			}
 		}
-		if field.kind == .List && !has_separator {
+		switch {
+		case list_role == "first":
+			if has_separator do loader_error(loader, token.start, token.end, "`first` is one item: it has no separator")
+			part.kind = .Head
+		case list_role == "rest":
+			if !has_separator do loader_error(loader, token.start, token.end, "`rest` is a list: give it a separator, like `rest*', '`")
+			part.kind = .Tail
+		case field.kind == .List && !has_separator:
 			loader_error(loader, token.start, token.end, "`%s` is a list: give it a separator, like `%s*', '` or `%s*line`", field.name, field.name, field.name)
 		}
 		append(&parts, part)
@@ -621,6 +784,10 @@ load_rule :: proc(loader: ^Syntax_Loader, kind: Node_Kind, tokens: [dynamic]Rule
 		}
 		// a directive that takes no arguments (#macro, #meta) needs no place for them
 		if implied != "" && field.name == "arguments" && find_directive(implied).most == 0 && uses[field_index] == 0 do continue
+		if alternate && field.kind == .List {
+			if head_uses != 1 || tail_uses != 1 do loader_error(loader, key_start, key_end, "an alternate rule for `%s` uses `first` and `rest` once each, or part of the list would be lost", KIND_NAMES[kind])
+			continue
+		}
 		switch {
 		case uses[field_index] == 0:
 			loader_error(loader, key_start, key_end, "the `%s` rule doesn't use `%s`: every field must appear once, or it would be lost", KIND_NAMES[kind], field.name)
@@ -643,10 +810,13 @@ load_builtin_syntaxes :: proc "contextless" () {
 	syntaxes = make([dynamic]^Syntax, long_lived_allocator())
 	scratch := scratch_begin()
 	defer scratch_end(scratch)
-	// the tree form first: the others fall back to it for kinds they don't spell
-	for tree_form_pass in ([]bool{true, false}) {
+	// the tree form first: the others fall back to it for kinds they don't spell. Then the syntaxes
+	// that stand alone, and last the ones that extend another
+	for pass in 0 ..< 3 {
 		for file in #load_directory("../syntaxes") {
-			if !strings.has_suffix(file.name, ".syntax") || (file.name == "func.syntax") != tree_form_pass do continue
+			if !strings.has_suffix(file.name, ".syntax") do continue
+			_, _, _, extends := find_extends(string(file.data))
+			if (file.name == "func.syntax" ? 0 : extends ? 2 : 1) != pass do continue
 			syntax, diagnostics := new_syntax(string(file.data), scratch.allocator)
 			if len(diagnostics) > 0 do fmt.panicf("built-in syntax %s: %s", file.name, diagnostic_message(diagnostics[0], scratch.allocator))
 			register_syntax(syntax)

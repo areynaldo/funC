@@ -1,0 +1,10 @@
+# Odin with method calls: `a.:f(b)` is the call `f(a, b)`.
+# Like the pipe view, this is only a spelling: no methods, no types, nothing in the language. `:` alone would clash
+# with Odin declarations like `x: int`. A call is written this way when its first argument is a name, a selection, an
+# index, a call or a number: a type (`[]int`) would read as the start of a literal.
+name      = method
+title     = Odin with methods
+extension = .fmeth
+extends   = odin
+
+call.method = first '.:' function '(' rest*', ' ')' when first id select index call int float

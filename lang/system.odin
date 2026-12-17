@@ -105,12 +105,17 @@ load_syntax_directory :: proc(directory: string, report: proc(path: string, text
 	defer scratch_end(scratch)
 	files, err := os.read_all_directory_by_path(directory, scratch.allocator)
 	if err != nil do return
-	for file in files {
-		if !strings.has_suffix(file.name, ".syntax") do continue
-		data, read_err := os.read_entire_file_from_path(file.fullpath, scratch.allocator)
-		if read_err != nil do continue
-		syntax, diagnostics := new_syntax(string(data), scratch.allocator)
-		if syntax != nil do register_syntax(syntax)
-		else if report != nil do report(file.fullpath, string(data), diagnostics[:])
+	// a syntax that extends another comes after the ones that stand alone
+	for pass in 0 ..< 2 {
+		for file in files {
+			if !strings.has_suffix(file.name, ".syntax") do continue
+			data, read_err := os.read_entire_file_from_path(file.fullpath, scratch.allocator)
+			if read_err != nil do continue
+			_, _, _, extends := find_extends(string(data))
+			if int(extends) != pass do continue
+			syntax, diagnostics := new_syntax(string(data), scratch.allocator)
+			if syntax != nil do register_syntax(syntax)
+			else if report != nil do report(file.fullpath, string(data), diagnostics[:])
+		}
 	}
 }

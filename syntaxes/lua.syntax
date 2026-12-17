@@ -54,7 +54,7 @@ typed_var = 'local ' name ': ' type [' = ' value]
 const  = 'const ' name ' = ' value
 alias  = 'type ' name ' = ' type
 distinct = 'distinct ' name ' = ' base
-struct = 'struct ' name ' = {' fields*', ' '}'
+struct = 'struct ' name ' = {' indent softline fields*','line dedent softline '}'
 union  = 'union ' name ' = ' variants*' | '
 enum   = 'enum ' name ' = {' members*', ' '}'
 member = name [' = ' value]

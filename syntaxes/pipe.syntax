@@ -1,0 +1,10 @@
+# Odin with pipes: `a |> f(b)` is the call `f(a, b)`.
+# Nothing in the language knows about pipes. This file spells a call a second way, starting from its first
+# argument (`first`), and says when to write it that way: when that argument is itself a call, so a chain
+# of calls reads from left to right. `extends` starts from another syntax and changes only what differs.
+name      = pipe
+title     = Odin with pipes
+extension = .fpipe
+extends   = odin
+
+call.pipe = first ' |> ' function '(' rest*', ' ')' when first call

@@ -103,3 +103,15 @@ In VS Code, reload the window and open a `.func` file. A view opens beside it, a
 | [web/](../web/) | The compiler as WebAssembly, and `build.ps1` to copy it into a site |
 
 Tests: `odin test lang`, `odin test backends/c89` (builds and runs the output with `zig cc`, `cc`, `gcc` or `clang` when one is installed) and `node lsp/smoke_test.mjs`. The roadmap is in [TODO.md](../TODO.md).
+
+## Another spelling for a kind (`kind.name = ...`)
+
+A syntax can write a kind a second way without the language knowing anything about it. `pipe.syntax` and
+`method.syntax` do this for the call: `a |> f(b)` and `a.:f(b)` are both `f(a, b)`.
+
+    extends   = odin                                           # start from another syntax, change only what differs
+    call.pipe = first ' |> ' function '(' rest*', ' ')' when first call
+
+`first` is the first item of the list and `rest` the others. `when first call` (or `when function id`, a field name)
+says when to print it this way; without `when` the spelling is only read. Only a kind that continues an
+expression (a call, a selection, an index) can have one. The name after the dot is yours: nothing implements `pipe`.

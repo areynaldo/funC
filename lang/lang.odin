@@ -526,6 +526,8 @@ Syntax_Part_Kind :: enum u8 {
 	Indent,
 	Dedent,
 	Optional, // the next `length` parts are there when any of the fields in `present` is set
+	Head, // an alternate rule: the first item of the list in `slot`, written apart from the rest (`a |> f(b)`: a is the first argument of f)
+	Tail, // ...and the items after it
 }
 
 Syntax_Part :: struct {
@@ -559,6 +561,20 @@ Directive_Rule :: struct {
 	parts: []Syntax_Part,
 }
 
+// Another way to write one kind, for syntaxes that want one: `call.pipe = first ' |> ' function '(' rest*', ' ')'`
+// reads `a |> f(b)` as the call `f(a, b)`, and `call.method = first ':' function '(' rest*', ' ')'` reads `a:f(b)`.
+// The tree has no pipes and no methods: only the syntax does. It starts with `first`, the first item of the
+// kind's list, so it continues an expression the way a call does. It is written in place of the usual rule
+// when the `when` clause holds (`when first call`: the first item is a call; no clause: it is only ever read)
+Alternate :: struct {
+	kind:        Node_Kind,
+	name:        string,
+	parts:       []Syntax_Part,
+	prints:      bool,
+	guard_field: i8, // -1: the first item of the list, otherwise the slot of a child
+	guard:       bit_set[Node_Kind], // the kinds it holds when the rule is written
+}
+
 Syntax :: struct {
 	name:        string,
 	title:       string,
@@ -570,6 +586,8 @@ Syntax :: struct {
 	spacing:     int, // blank lines around each procedure at file level
 	rules:       [Node_Kind][]Syntax_Part,
 	directives:  [dynamic]Directive_Rule,
+	alternates:  [dynamic]Alternate,
+	has_alternate: bit_set[Node_Kind],
 	composite_clashes: bool, // a literal `Point{...}` opens with what a block does (`{`), so an `if x {` header can't hold one unparenthesized
 	skin_names:  map[string]string, // the spelling this syntax gives a primitive type (`double`) -> the type's own name (`f64`)
 	skins:       map[string]string, // and back
@@ -748,9 +766,12 @@ print_newline :: proc(printer: ^Printer) {
 }
 
 // a child this syntax can't write bare at this place (like a call as a Haskell argument) gets the group around it
-print_child :: proc(printer: ^Printer, part: Syntax_Part, child: Node_Id) {
+print_child :: proc(printer: ^Printer, part: Syntax_Part, child: Node_Id, owner := Node_Kind.None) {
 	kind := printer.tree.nodes[child].kind
 	grouped := kind != .None && kind not_in part.bare
+	// a node written in another way that starts with an expression (`a |> f()`) would take whatever
+	// comes before it as its first item, when it is an operand of something
+	if !grouped && PRECEDENCE[owner] > 0 && part.kind == .Slot && find_alternate(printer, printer.tree.nodes[child]) != nil do grouped = true
 	if grouped do strings.write_string(&printer.output, printer.syntax.group_open)
 	print_node(printer, child)
 	if grouped do strings.write_string(&printer.output, printer.syntax.group_close)
@@ -798,7 +819,21 @@ print_node :: proc(printer: ^Printer, node_id: Node_Id) {
 	if node.kind == .Directive do for override in printer.syntax.directives {
 		if override.name == atom_text(printer.tree, node.atom) {rule = override.parts; break}
 	}
+	if alternate := find_alternate(printer, node); alternate != nil do rule = alternate.parts
 	print_parts(printer, node, rule)
+}
+
+// the other way to write a node that this syntax prefers for it, if any (`a |> f(b)` for a call whose first argument is a call)
+find_alternate :: proc(printer: ^Printer, node: Node) -> ^Alternate {
+	if node.kind not_in printer.syntax.has_alternate do return nil
+	for &alternate in printer.syntax.alternates {
+		if alternate.kind != node.kind || !alternate.prints do continue
+		items := list_items(printer.tree, node.slots[alternate.parts[0].slot])
+		if len(items) == 0 do continue
+		target := alternate.guard_field < 0 ? items[0] : Node_Id(node.slots[alternate.guard_field])
+		if printer.tree.nodes[target].kind in alternate.guard do return &alternate
+	}
+	return nil
 }
 
 // whether an Optional group's fields are set on this node
@@ -830,9 +865,12 @@ print_parts :: proc(printer: ^Printer, node: Node, parts: []Syntax_Part) {
 			}
 			strings.write_byte(&printer.output, '"')
 		case .Slot:
-			print_child(printer, part, Node_Id(node.slots[part.slot]))
-		case .SlotList:
+			print_child(printer, part, Node_Id(node.slots[part.slot]), node.kind)
+		case .Head:
+			print_child(printer, part, Node_Id(list_items(printer.tree, node.slots[part.slot])[0]), node.kind)
+		case .SlotList, .Tail:
 			items := list_items(printer.tree, node.slots[part.slot])
+			if part.kind == .Tail do items = items[min(1, len(items)):]
 			if len(items) == 0 do strings.write_string(&printer.output, part.empty)
 			for item, item_index in items {
 				comment := printer.tree.comments[printer.tree.nodes[item].comment]
@@ -858,7 +896,7 @@ print_parts :: proc(printer: ^Printer, node: Node, parts: []Syntax_Part) {
 				} else if part.before || item_index > 0 {
 					strings.write_string(&printer.output, part.text)
 				}
-				print_child(printer, part, item)
+				print_child(printer, part, item, node.kind)
 			}
 			if part.wrap && len(items) > 0 do strings.write_string(&printer.output, part.text)
 			if len(items) > 0 {
@@ -918,6 +956,9 @@ Parser :: struct {
 	failed:         map[Memo_Key]u32, // into `failures`
 	failures:       [dynamic]Failure,
 	diagnostics:    [dynamic]Diagnostic,
+	head:           Node_Id, // an alternate rule is being read: the first item of its list, read before the rest
+	no_postfix:     bit_set[Node_Kind], // kinds the next operand doesn't continue with: `a |> f(b)` reads `f`, and the `(b)` is the pipe's
+	base_grouped:   bool, // the expression a postfix rule continues was inside the syntax's group
 	claim:          int, // where the last trailing comment started: a list item that ends where its last child does must not take the child's (comments.odin)
 }
 
@@ -1190,9 +1231,32 @@ parse_rule_from_start :: proc(parser: ^Parser, kind: Node_Kind, first_child: Nod
 		start_index = 1
 	}
 	tokens_start := len(parser.tree.tokens)
-	// a directive this syntax gives a spelling of its own (`directive.macro = ...`) is tried before the general one
+	// another way to write this kind (`call.pipe = first ' |> ' ...`) is tried before the usual one
 	spelled := false
-	if kind == .Directive do for override in parser.syntax.directives {
+	if first_child != 0 && kind in parser.syntax.has_alternate {
+		base_kind := parser.tree.nodes[first_child].kind
+		for alternate in parser.syntax.alternates {
+			if alternate.kind != kind do continue
+			head := alternate.parts[0]
+			if base_kind not_in (parser.base_grouped ? head.allow : head.bare) do continue
+			state, before, saved_head := save(parser), node, parser.head
+			parser.head, parser.no_postfix = first_child, {kind}
+			if parse_parts(parser, &node, alternate.parts[1:]) {
+				items := make([dynamic]Node_Id, 0, 4, context.temp_allocator)
+				append(&items, first_child)
+				for item in list_items(parser.tree, node.slots[head.slot]) do append(&items, item)
+				node.slots[head.slot] = add_list(parser.tree, items[:])
+				spelled = true
+				parser.head, parser.no_postfix = saved_head, {}
+				break
+			}
+			parser.head, parser.no_postfix = saved_head, {}
+			restore(parser, state)
+			node = before
+		}
+	}
+	// a directive this syntax gives a spelling of its own (`directive.macro = ...`) is tried before the general one
+	if !spelled && kind == .Directive do for override in parser.syntax.directives {
 		state, before := save(parser), node
 		node.atom = intern(&parser.tree.atoms, override.name)
 		if parse_parts(parser, &node, override.parts) {spelled = true; break}
@@ -1235,8 +1299,10 @@ parse_parts :: proc(parser: ^Parser, node: ^Node, parts: []Syntax_Part) -> bool 
 			child, ok = parse_kinds(parser, part.allow, part.bare)
 			parser.no_composite = saved_no_composite
 			node.slots[part.slot] = u32(child)
-		case .SlotList:
+		case .SlotList, .Tail:
 			node.slots[part.slot], ok = parse_list(parser, part)
+		case .Head:
+			parser.head, ok = parse_kinds(parser, part.allow, part.bare)
 		case .Newline:
 			ok = match_newline(parser) || part.soft
 		case .Indent, .Dedent:
@@ -1486,6 +1552,8 @@ parse_kinds :: proc(parser: ^Parser, allow, bare: bit_set[Node_Kind]) -> (Node_I
 	zone(.Parse_Kinds)
 	result: Node_Id
 	found, grouped := false, false
+	skip := parser.no_postfix
+	parser.no_postfix = {}
 	next, at_end := peek_byte(parser)
 	candidates := bare & (parser.filter && !at_end ? parser.syntax.starts[next] : parser.syntax.plain)
 	if parser.no_composite do candidates -= {.CompositeLiteral}
@@ -1515,19 +1583,20 @@ parse_kinds :: proc(parser: ^Parser, allow, bare: bit_set[Node_Kind]) -> (Node_I
 	for again := true; again; {
 		again = false
 		next, at_end = peek_byte(parser)
-		for kind in bare & (parser.filter && !at_end ? parser.syntax.continues[next] : parser.syntax.postfix) {
+		for kind in (bare - skip) & (parser.filter && !at_end ? parser.syntax.continues[next] : parser.syntax.postfix) {
 			rule := parser.syntax.rules[kind]
 			// `f x` is not a callee in Haskell, but `(f x)` is
 			base_kind := parser.tree.nodes[result].kind
-			if base_kind not_in (grouped ? rule[0].allow : rule[0].bare) do continue
+			// a kind with other ways to write it checks its base itself, for each of them
+			if kind not_in parser.syntax.has_alternate && base_kind not_in (grouped ? rule[0].allow : rule[0].bare) do continue
 			state := save(parser)
 			skip_space(parser)
 			before := parser.position
-			saved_continue_at := parser.continue_at
-			parser.continue_at = before
+			saved_continue_at, saved_grouped := parser.continue_at, parser.base_grouped
+			parser.continue_at, parser.base_grouped = before, grouped
 			// a postfix rule that consumed nothing would apply forever
 			node_id, ok := parse_rule(parser, kind, result)
-			parser.continue_at = saved_continue_at
+			parser.continue_at, parser.base_grouped = saved_continue_at, saved_grouped
 			if ok && parser.position > before {
 				result, again, grouped = node_id, true, false
 				break

@@ -207,3 +207,33 @@ main :: proc() {
 	testing.expect_value(t, len(messages), 1)
 	if len(messages) == 1 do testing.expect(t, strings.contains(messages[0], "only a #macro has"), messages[0])
 }
+
+@(test)
+test_alternate_spellings :: proc(t: ^testing.T) {
+	source := "package main\nmain :: proc() {\n\ta := add(double(add(1, 2)), 3)\n\tfmt.println(a)\n}\n"
+	func := find_syntax("func")
+	original: Tree
+	tree_init(&original)
+	defer tree_destroy(&original)
+	root, diagnostics := parse(&original, find_syntax("odin"), source)
+	testing.expect_value(t, len(diagnostics), 0)
+	for pair in ([][2]string{{"pipe", "add(1, 2) |> double() |> add(3)"}, {"method", "1.:add(2).:double().:add(3)"}}) {
+		name, expected := pair[0], pair[1]
+		syntax := find_syntax(name)
+		testing.expect(t, syntax != nil)
+		if syntax == nil do continue
+		view := print_tree(&original, syntax, root)
+		defer delete(view)
+		testing.expectf(t, strings.contains(view, expected), "%s view: %s", name, view)
+		again: Tree
+		tree_init(&again)
+		defer tree_destroy(&again)
+		root_again, again_diagnostics := parse(&again, syntax, view)
+		testing.expect_value(t, len(again_diagnostics), 0)
+		// the same program, whichever way its calls are written
+		testing.expect_value(t, print_tree(&again, func, root_again), print_tree(&original, func, root))
+	}
+	// only a kind that continues an expression can have another spelling
+	_, loader_diagnostics := new_syntax("name = bad\nextension = .fbad\nextends = odin\nif.other = first ' ? ' rest\n", context.temp_allocator)
+	testing.expect(t, len(loader_diagnostics) > 0)
+}

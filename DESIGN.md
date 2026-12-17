@@ -84,3 +84,15 @@ Taken from TigerStyle, rxi, Ryan Fleury and gingerbill, and kept only where it p
 - 64-bit integers: needs a decision on `long long` in C89 (an extension). Probably `#if`-selected by a target setting once `#if` exists.
 - `map`: a generated hash table per key/value pair like arrays and slices; wait for generic structs so the runtime part can be written in funC itself.
 - Procedure literals and nested procedures: lambda lifting in the C89 backend (closures would be a separate feature; non-capturing literals are plain functions).
+
+## Another spelling for a kind (`kind.name = ...`)
+
+A syntax can write a kind a second way without the language knowing anything about it. `pipe.syntax` and
+`method.syntax` do this for the call: `a |> f(b)` and `a.:f(b)` are both `f(a, b)`.
+
+    extends   = odin                                           # start from another syntax, change only what differs
+    call.pipe = first ' |> ' function '(' rest*', ' ')' when first call
+
+`first` is the first item of the list and `rest` the others. `when first call` (or `when function id`, a field name)
+says when to print it this way; without `when` the spelling is only read. Only a kind that continues an
+expression (a call, a selection, an index) can have one. The name after the dot is yours: nothing implements `pipe`.
