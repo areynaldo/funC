@@ -1,7 +1,7 @@
 (file "main"
     (import "core:fmt")
 
-    (proc "fib" (params (param "n" (type "int"))) (type "int")
+    (proc "fib" (params (param "n" (type "i32"))) (type "i32")
         (block
             (if (lt (id "n") (int 2))
                 (block

@@ -29,9 +29,9 @@
         (param "y" (type "f32"))
         (param "velocity" (type "f32"))
         (param "pipes" (array (id "PIPE_COUNT") (type "Pipe")))
-        (param "score" (type "int"))
-        (param "best" (type "int"))
-        (param "state" (type "int"))
+        (param "score" (type "i32"))
+        (param "best" (type "i32"))
+        (param "state" (type "i32"))
         (param "scroll" (type "f32")))
 
     ; ---- build-time code ----
@@ -146,14 +146,14 @@
                     (var "bottom" (literal (type "Rectangle") (select (id "pipe") "x") (id "below") (id "PIPE_WIDTH") (sub (id "GROUND") (id "below"))))
                     (expr (call (id "die_if") (or (call (id "hits") (id "top")) (call (id "hits") (id "bottom")))))))))
 
-    (proc "centered" (params (param "text" (type "cstring")) (param "y" (type "int")) (param "size" (type "int")) (param "color" (type "Color")))
+    (proc "centered" (params (param "text" (type "cstring")) (param "y" (type "i32")) (param "size" (type "i32")) (param "color" (type "Color")))
         (block
             (expr (call (id "DrawText") (id "text") (div (sub (id "WIDTH") (call (id "MeasureText") (id "text") (id "size"))) (int 2)) (id "y") (id "size") (id "color")))))
 
     (proc "draw_pipe" (params (param "pipe" (type "Pipe")))
         (block
-            (var "x" (call (id "int") (select (id "pipe") "x")))
-            (var "top" (call (id "int") (select (id "pipe") "gap_top")))
+            (var "x" (call (id "i32") (select (id "pipe") "x")))
+            (var "top" (call (id "i32") (select (id "pipe") "gap_top")))
             (var "below" (add (id "top") (id "GAP")))
             (expr (call (id "DrawRectangle") (id "x") (int 0) (id "PIPE_WIDTH") (id "top") (id "GREEN")))
             (expr (call (id "DrawRectangle") (sub (id "x") (int 4)) (sub (id "top") (int 24)) (add (id "PIPE_WIDTH") (int 8)) (int 24) (id "LIME")))
@@ -165,7 +165,7 @@
     (proc "draw_bird" (params (param "game" (pointer (type "Game"))))
         (block
             (var "x" (id "BIRD_X"))
-            (var "y" (call (id "int") (select (id "game") "y")))
+            (var "y" (call (id "i32") (select (id "game") "y")))
             (var "tilt" (div (select (id "game") "velocity") (int 40)))
             (expr (call (id "DrawCircle") (id "x") (id "y") (add (id "BIRD_RADIUS") (int 2)) (id "ORANGE")))
             (expr (call (id "DrawCircle") (id "x") (id "y") (id "BIRD_RADIUS") (id "YELLOW")))
@@ -180,7 +180,7 @@
             (for_range "i" (int 0) (id "CLOUDS")
                 (block
                     (var "size" (call (id "cloud_size") (id "i")))
-                    (var "x" (mod (sub (call (id "cloud_x") (id "i")) (div (call (id "int") (select (id "game") "scroll")) (int 6))) (id "span")))
+                    (var "x" (mod (sub (call (id "cloud_x") (id "i")) (div (call (id "i32") (select (id "game") "scroll")) (int 6))) (id "span")))
                     (if (lt (id "x") (int 0))
                         (block
                             (add_assign (id "x") (id "span"))))
@@ -202,7 +202,7 @@
 
             (expr (call (id "DrawRectangle") (int 0) (id "GROUND") (id "WIDTH") (sub (id "HEIGHT") (id "GROUND")) (id "BEIGE")))
             (expr (call (id "DrawRectangle") (int 0) (id "GROUND") (id "WIDTH") (int 6) (id "DARKGREEN")))
-            (var "shift" (mod (call (id "int") (select (id "game") "scroll")) (int 40)))
+            (var "shift" (mod (call (id "i32") (select (id "game") "scroll")) (int 40)))
             (for_range "i" (int 0) (int 14)
                 (block
                     (expr (call (id "DrawRectangle") (sub (mul (id "i") (int 40)) (id "shift")) (add (id "GROUND") (int 6)) (int 20) (int 10) (id "BROWN")))))

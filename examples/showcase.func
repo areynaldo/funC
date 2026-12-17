@@ -18,11 +18,11 @@
     (distinct "Meters" (type "f32"))
 
     (struct "Point"
-        (param "x" (type "int"))
-        (param "y" (type "int")))
+        (param "x" (type "i32"))
+        (param "y" (type "i32")))
 
     (struct "Node"
-        (param "value" (type "int"))
+        (param "value" (type "i32"))
         (param "next" (pointer (type "Node"))))
 
     (struct "Particles"
@@ -39,9 +39,9 @@
         (type "Circle")
         (type "Rectangle"))
 
-    (alias "Operation" (proc_type ((type "int") (type "int")) (type "int")))
+    (alias "Operation" (proc_type ((type "i32") (type "i32")) (type "i32")))
 
-    (proc "add" (params (param "a" (type "int")) (param "b" (type "int"))) (type "int")
+    (proc "add" (params (param "a" (type "i32")) (param "b" (type "i32"))) (type "i32")
         (block
             (return (add (id "a") (id "b")))))
 
@@ -58,7 +58,7 @@
             (assign (deref (id "a")) (deref (id "b")))
             (assign (deref (id "b")) (id "temporary"))))
 
-    (proc "apply" (params (param "operation" (type "Operation")) (param "a" (type "int")) (param "b" (type "int"))) (type "int")
+    (proc "apply" (params (param "operation" (type "Operation")) (param "a" (type "i32")) (param "b" (type "i32"))) (type "i32")
         (block
             (return (call (id "operation") (id "a") (id "b")))))
 
@@ -72,7 +72,7 @@
                 (case ()
                     (return (float 0.0))))))
 
-    (proc "sum_all" (params (param "items" (slice (type "int")))) (type "int")
+    (proc "sum_all" (params (param "items" (slice (type "i32")))) (type "i32")
         (block
             (var "sum" (int 0))
             (for_each "item" (id "items")
@@ -80,9 +80,9 @@
                     (add_assign (id "sum") (id "item"))))
             (return (id "sum"))))
 
-    (proc "collect_squares" (params (param "count" (type "int")) (param "allocator" (type "Allocator"))) (dynamic_array (type "int"))
+    (proc "collect_squares" (params (param "count" (type "i32")) (param "allocator" (type "Allocator"))) (dynamic_array (type "i32"))
         (block
-            (var "result" (call (id "make") (dynamic_array (type "int")) (id "allocator")))
+            (var "result" (call (id "make") (dynamic_array (type "i32")) (id "allocator")))
             (for_range "i" (int 0) (id "count")
                 (block
                     (expr (call (id "append") (address (id "result")) (mul (id "i") (id "i"))))))
@@ -100,7 +100,7 @@
 
     (proc "main"
         (block
-            (typed_var "numbers" (array (id "LENGTH") (type "int")))
+            (typed_var "numbers" (array (id "LENGTH") (type "i32")))
             (for_range "i" (int 0) (id "LENGTH")
                 (block
                     (assign (index (id "numbers") (id "i")) (mul (id "i") (id "i")))))
@@ -129,7 +129,7 @@
                 (case ((select (id "Color") "Red"))
                     (expr (call (select (id "fmt") "println") (str "red"))))
                 (case ((select (id "Color") "Green") (select (id "Color") "Blue"))
-                    (expr (call (select (id "fmt") "println") (str "green or blue") (call (id "int") (id "color"))))))
+                    (expr (call (select (id "fmt") "println") (str "green or blue") (call (id "i32") (id "color"))))))
 
             (var "flags" (literal (type "Flags") (select (id "Flag") "Fast")))
             (expr (call (id "incl") (address (id "flags")) (select (id "Flag") "Wet")))
@@ -154,17 +154,17 @@
             (assign (select (index (id "particles") (int 1)) "y") (mul (select (index (id "particles") (int 1)) "x") (int 2)))
             (expr (call (select (id "fmt") "println") (select (index (id "particles") (int 1)) "y") (call (id "len") (id "particles"))))
 
-            (var "heap" (call (id "new") (id "int")))
+            (var "heap" (call (id "new") (id "i32")))
             (assign (deref (id "heap")) (int 7))
             (expr (call (select (id "fmt") "println") (deref (id "heap"))))
             (expr (call (id "free") (id "heap")))
 
-            (var "values" (call (id "make") (slice (type "int")) (int 3)))
+            (var "values" (call (id "make") (slice (type "i32")) (int 3)))
             (assign (index (id "values") (int 0)) (int 5))
             (expr (call (select (id "fmt") "println") (index (id "values") (int 0)) (call (id "len") (id "values"))))
             (expr (call (id "delete") (id "values")))
 
-            (typed_var "growing" (dynamic_array (type "int")))
+            (typed_var "growing" (dynamic_array (type "i32")))
             (for_through "i" (int 1) (int 10)
                 (block
                     (expr (call (id "append") (address (id "growing")) (mul (id "i") (id "i"))))))
@@ -181,15 +181,15 @@
             (expr (call (select (id "fmt") "println") (call (id "len") (id "growing")) (index (id "growing") (int 4))))
             (expr (call (id "delete") (id "growing")))
 
-            (var "fixed" (literal (slice (type "int")) (int 3) (int 4) (int 5)))
-            (typed_var "empty" (slice (type "int")) (id "nil"))
-            (expr (call (select (id "fmt") "println") (call (id "sum_all") (id "fixed")) (call (id "sum_all") (literal (slice (type "int")) (int 1) (int 2))) (eq (id "empty") (id "nil")) (eq (id "fixed") (id "nil"))))
+            (var "fixed" (literal (slice (type "i32")) (int 3) (int 4) (int 5)))
+            (typed_var "empty" (slice (type "i32")) (id "nil"))
+            (expr (call (select (id "fmt") "println") (call (id "sum_all") (id "fixed")) (call (id "sum_all") (literal (slice (type "i32")) (int 1) (int 2))) (eq (id "empty") (id "nil")) (eq (id "fixed") (id "nil"))))
 
             (var "arena" (call (id "arena_allocator") (int 1024)))
             (var "squares" (call (id "collect_squares") (int 6) (id "arena")))
             (expr (call (select (id "fmt") "println") (index (id "squares") (int 5)) (call (id "len") (id "squares")) (call (id "smallest") (id "squares"))))
             (expr (call (id "arena_reset") (id "arena")))
-            (var "reused" (call (id "new") (id "int") (id "arena")))
+            (var "reused" (call (id "new") (id "i32") (id "arena")))
             (expr (call (select (id "fmt") "println") (deref (id "reused"))))
             (expr (call (id "arena_destroy") (id "arena")))
 

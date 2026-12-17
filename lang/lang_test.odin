@@ -451,14 +451,14 @@ LANGUAGE :: `(file "main"
     (import "core:fmt")
     (var "limit" (int 15))
 
-    (proc "fib" (params (param "n" (type "int"))) (type "int")
+    (proc "fib" (params (param "n" (type "i32"))) (type "i32")
         (block
             (if (lt (id "n") (int 2))
                 (block
                     (return (id "n"))))
             (return (add (call (id "fib") (sub (id "n") (int 1))) (call (id "fib") (sub (id "n") (int 2)))))))
 
-    (proc "fizzbuzz" (params (param "i" (type "int"))) (type "string")
+    (proc "fizzbuzz" (params (param "i" (type "i32"))) (type "string")
         (block
             (if (eq (mod (id "i") (int 15)) (int 0))
                 (block
@@ -583,7 +583,7 @@ weird :: proc(q: float) -> bool {
 		"mismatched types",
 	}
 	messages := make([dynamic]string, context.temp_allocator)
-	for diagnostic in diagnostics do append(&messages, diagnostic_message(diagnostic))
+	for diagnostic in diagnostics do append(&messages, diagnostic_text(diagnostic, syntax("odin")))
 	testing.expectf(t, len(messages) == len(expected), "got %v", messages[:])
 	for want, index in expected do if index < len(messages) do testing.expect_value(t, messages[index], want)
 }
@@ -753,5 +753,29 @@ test_nesting_limit :: proc(t: ^testing.T) {
 	if testing.expect_value(t, len(diagnostics), 1) {
 		testing.expect_value(t, diagnostics[0].code, Diagnostic_Code.Too_Deep)
 		testing.expect(t, strings.contains(diagnostic_message(diagnostics[0], context.temp_allocator), "nested too deeply"))
+	}
+}
+
+// there is no `int` in the language: i32 is the type, and a view may call it `int`. What a message says follows the view
+@(test)
+test_int_is_only_a_spelling :: proc(t: ^testing.T) {
+	tree: Tree
+	tree_init(&tree)
+	defer tree_destroy(&tree)
+	root, diagnostics := parse(&tree, syntax("odin"), "package main\nx: int = 1\ny: i64 = 2\n")
+	testing.expect_value(t, len(diagnostics), 0)
+	// the tree holds the type's own name
+	testing.expect(t, strings.contains(print_tree(&tree, syntax("func"), root, context.temp_allocator), `(type "i32")`))
+	// the language has no `int`: a view without that spelling gets "unknown type"
+	rust_root, in_rust := parse(&tree, syntax("rust"), "mod main;\nlet mut x: int = 1;\n")
+	testing.expect_value(t, len(in_rust), 0)
+	check(&tree, rust_root, &in_rust)
+	testing.expect(t, len(in_rust) > 0)
+	custom, loaded := new_syntax("name = whole\nextension = .fwhole\nextends = odin\ntype.i32 = whole\n", context.temp_allocator)
+	testing.expect_value(t, len(loaded), 0)
+	if custom != nil {
+		defer syntax_destroy(custom)
+		_, again := parse(&tree, custom, "package main\nx: whole = 1\n")
+		testing.expect_value(t, len(again), 0)
 	}
 }

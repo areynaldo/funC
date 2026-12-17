@@ -5,6 +5,10 @@ extension = .fodin
 comment   = //
 group     = '(' ')'
 
+# `int` is a spelling here, not a type: the language has the sized integers only, and this view calls i32 `int`.
+# A view that wants Odin's 64-bit `int` says `type.i64 = int` instead
+type.i32 = int
+
 file   = 'package ' package declarations*line
 import = 'import ' path:string
 var    = name ' := ' value

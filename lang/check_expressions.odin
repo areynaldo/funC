@@ -13,7 +13,7 @@ parse_integer :: proc(text: string) -> (i64, bool) {
 
 // the biggest value each integer type holds, for literals
 INTEGER_MAXIMUM := [Type_Kind]i64 {
-	.Int = 2147483647, .I32 = 2147483647, .I16 = 32767, .I8 = 127, .I64 = max(i64),
+	.I32 = 2147483647, .I16 = 32767, .I8 = 127, .I64 = max(i64),
 	.U8 = 255, .U16 = 65535, .U32 = 4294967295, .U64 = max(i64),
 	.Invalid = 0, .None = 0, .Nil = 0, .Bool = 0, .F32 = 0, .F64 = 0, .String = 0, .CString = 0, .Allocator = 0,
 	.Array = 0, .Soa_Array = 0, .Slice = 0, .Dynamic_Array = 0, .Pointer = 0, .Procedure = 0, .Struct = 0, .Union = 0, .Enum = 0, .Bit_Set = 0, .Distinct = 0,
@@ -89,7 +89,7 @@ expression_type :: proc(checker: ^Checker, expression: Node_Id, hint: Type) -> T
 	operand := Node_Id(node.slots[0])
 	#partial switch node.kind {
 	case .IntegerLiteral:
-		type := TYPE_INT
+		type := TYPE_I32
 		if is_numeric(underlying_kind(tree, hint)) do type = hint
 		text := atom_text(tree, node.atom)
 		maximum := is_float(underlying_kind(tree, type)) ? max(i64) : INTEGER_MAXIMUM[underlying_kind(tree, type)]
@@ -211,7 +211,7 @@ arithmetic_type :: proc(checker: ^Checker, expression: Node_Id, kind: Node_Kind,
 		if divisor.kind == .IntegerLiteral && atom_text(tree, divisor.atom) == "0" do type_error(checker, expression, "dividing by zero")
 	}
 	if !ok || left != right {
-		want := ok ? left : logical ? TYPE_BOOL : TYPE_INT
+		want := ok ? left : logical ? TYPE_BOOL : TYPE_I32
 		type_error(checker, expression, "%s needs two `%s` values, got %s and %s", operation, type_text(tree, want), phrase(checker, left), phrase(checker, right))
 	}
 	return result
@@ -257,7 +257,7 @@ identifier_type :: proc(checker: ^Checker, expression: Node_Id, hint: Type) -> T
 		return procedure_value_type(checker, symbol.node)
 	case symbol.kind == .Constant && symbol.node != 0 && is_untyped(checker, expression):
 		// `N :: 5` is a number until it's used: `x: f32 = N`
-		if is_numeric(underlying_kind(tree, hint)) && (is_float(underlying_kind(tree, hint)) || symbol.type == TYPE_INT) do return hint
+		if is_numeric(underlying_kind(tree, hint)) && (is_float(underlying_kind(tree, hint)) || symbol.type == TYPE_I32) do return hint
 		return symbol.type
 	case:
 		return symbol.type
@@ -319,7 +319,7 @@ index_type :: proc(checker: ^Checker, expression: Node_Id, allow_soa: bool) -> T
 	node := tree.nodes[expression]
 	base, index := Node_Id(node.slots[0]), Node_Id(node.slots[1])
 	collection := check_value(checker, base)
-	position := check_value(checker, index, TYPE_INT)
+	position := check_value(checker, index, TYPE_I32)
 	if !is_integer(underlying_kind(tree, position)) && position != TYPE_INVALID {
 		type_error(checker, index, "an index must be an integer, not %s", phrase(checker, position))
 	}
@@ -352,7 +352,7 @@ slice_type :: proc(checker: ^Checker, expression: Node_Id) -> Type {
 	base := Node_Id(node.slots[0])
 	collection := check_value(checker, base)
 	for bound in node.slots[1:] do if bound != 0 {
-		if type := check_value(checker, Node_Id(bound), TYPE_INT); !is_integer(underlying_kind(tree, type)) && type != TYPE_INVALID {
+		if type := check_value(checker, Node_Id(bound), TYPE_I32); !is_integer(underlying_kind(tree, type)) && type != TYPE_INVALID {
 			type_error(checker, Node_Id(bound), "a slice bound must be an integer, not %s", phrase(checker, type))
 		}
 	}
@@ -613,7 +613,7 @@ check_builtin :: proc(checker: ^Checker, call: Node_Id, name: string) -> Type {
 	if len(arguments) < builtin.least || (builtin.most >= 0 && len(arguments) > builtin.most) {
 		for argument in arguments do if tree.nodes[argument].kind not_in TYPE_ARGUMENT do check_value(checker, argument)
 		argument_count_error(checker, call, name, builtin.least, builtin.most, len(arguments))
-		return name == "len" || name == "cap" ? TYPE_INT : TYPE_INVALID
+		return name == "len" || name == "cap" ? TYPE_I32 : TYPE_INVALID
 	}
 	if name == "heap_allocator" do return TYPE_ALLOCATOR
 	first := arguments[0]
@@ -624,7 +624,7 @@ check_builtin :: proc(checker: ^Checker, call: Node_Id, name: string) -> Type {
 	case "make":
 		return check_make(checker, first, arguments[1:])
 	case "arena_allocator":
-		if count := check_value(checker, first, TYPE_INT); !is_integer(underlying_kind(tree, count)) && count != TYPE_INVALID {
+		if count := check_value(checker, first, TYPE_I32); !is_integer(underlying_kind(tree, count)) && count != TYPE_INVALID {
 			type_error(checker, first, "the size of an arena is an integer, not %s", phrase(checker, count))
 		}
 		return TYPE_ALLOCATOR
@@ -636,7 +636,7 @@ check_builtin :: proc(checker: ^Checker, call: Node_Id, name: string) -> Type {
 		element := type_element(tree, array)
 		// `reserve(&a, n)`, `ordered_remove(&a, i)`: a count or an index, an integer
 		if name != "append" && name != "pop" && name != "clear" {
-			if have := check_value(checker, arguments[1], TYPE_INT); !is_integer(underlying_kind(tree, have)) && have != TYPE_INVALID {
+			if have := check_value(checker, arguments[1], TYPE_I32); !is_integer(underlying_kind(tree, have)) && have != TYPE_INVALID {
 				type_error(checker, arguments[1], "`%s` takes an integer here, not %s", name, phrase(checker, have))
 			}
 		}
@@ -658,10 +658,10 @@ check_builtin :: proc(checker: ^Checker, call: Node_Id, name: string) -> Type {
 		case .Array, .Soa_Array, .Slice, .Dynamic_Array, .String, .Invalid:
 		case: type_error(checker, first, "%s has no length", phrase(checker, type))
 		}
-		return TYPE_INT
+		return TYPE_I32
 	case "cap":
 		if kind != .Dynamic_Array && kind != .Invalid do type_error(checker, first, "only a dynamic array has a capacity, not %s", phrase(checker, type))
-		return TYPE_INT
+		return TYPE_I32
 	case "free":
 		if kind != .Pointer && kind != .Invalid do type_error(checker, first, "`free` takes a pointer, not %s", phrase(checker, type))
 		if len(arguments) == 2 do check_allocator(checker, arguments[1])
@@ -701,7 +701,7 @@ check_make :: proc(checker: ^Checker, type_argument: Node_Id, rest: []Node_Id) -
 		type_error(checker, type_argument, "`make` needs the length of the slice, like `make([]int, 8)`")
 	}
 	for argument, index in rest {
-		have := check_value(checker, argument, TYPE_INT)
+		have := check_value(checker, argument, TYPE_I32)
 		is_count := index == 0 && is_integer(underlying_kind(tree, have))
 		is_allocator := index == len(rest) - 1 && have == TYPE_ALLOCATOR && (kind != .Slice || index > 0)
 		if !is_count && !is_allocator && have != TYPE_INVALID {

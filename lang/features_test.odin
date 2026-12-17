@@ -42,18 +42,18 @@ test_showcase_in_every_syntax :: proc(t: ^testing.T) {
 @(test)
 test_feature_views :: proc(t: ^testing.T) {
 	cases := [][2]string {
-		{"x: [4]int", `(typed_var "x" (array (int 4) (type "int")))`},
+		{"x: [4]int", `(typed_var "x" (array (int 4) (type "i32")))`},
 		{"x: #soa[4]Point", `(typed_var "x" (soa_array (int 4) (type "Point")))`},
 		{"x: ^[]f32 = nil", `(typed_var "x" (pointer (slice (type "f32"))) (id "nil"))`},
-		{"x: proc(int, bool) -> int", `(typed_var "x" (proc_type ((type "int") (type "bool")) (type "int")))`},
+		{"x: proc(int, bool) -> int", `(typed_var "x" (proc_type ((type "i32") (type "bool")) (type "i32")))`},
 		{"a[i + 1].x = b[:n]", `(assign (select (index (id "a") (add (id "i") (int 1))) "x") (slice_of (id "b") _ (id "n")))`},
 		{"p^.x += 1.5", `(add_assign (select (deref (id "p")) "x") (float 1.5))`},
 		{"y := &p.x", `(var "y" (address (select (id "p") "x")))`},
 		{"f := Point{1, 2}", `(var "f" (literal (type "Point") (int 1) (int 2)))`},
 		{"f := a | b & ~c << 2", `(var "f" (bit_or (id "a") (shl (bit_and (id "b") (bit_not (id "c"))) (int 2))))`},
 		{"f := A in set", `(var "f" (in (id "A") (id "set")))`},
-		{"x: [dynamic]^int", `(typed_var "x" (dynamic_array (pointer (type "int"))))`},
-		{"x := [dynamic]int{1, 2}", `(var "x" (literal (dynamic_array (type "int")) (int 1) (int 2)))`},
+		{"x: [dynamic]^int", `(typed_var "x" (dynamic_array (pointer (type "i32"))))`},
+		{"x := [dynamic]int{1, 2}", `(var "x" (literal (dynamic_array (type "i32")) (int 1) (int 2)))`},
 		{"append(&x, 1)", `(expr (call (id "append") (address (id "x")) (int 1)))`},
 		{"defer free(p)", `(defer (expr (call (id "free") (id "p"))))`},
 	}
@@ -192,7 +192,7 @@ test_feature_errors :: proc(t: ^testing.T) {
 		"`defer` takes a call or an assignment",
 	}
 	messages := make([dynamic]string, context.temp_allocator)
-	for diagnostic in diagnostics do append(&messages, diagnostic_message(diagnostic))
+	for diagnostic in diagnostics do append(&messages, diagnostic_text(diagnostic, syntax("odin")))
 	testing.expectf(t, len(messages) == len(expected), "got %v", messages[:])
 	for want, index in expected do if index < len(messages) do testing.expect_value(t, messages[index], want)
 }
@@ -255,7 +255,7 @@ test_memory_errors :: proc(t: ^testing.T) {
 		"mismatched types",
 	}
 	messages := make([dynamic]string, context.temp_allocator)
-	for diagnostic in diagnostics do append(&messages, diagnostic_message(diagnostic))
+	for diagnostic in diagnostics do append(&messages, diagnostic_text(diagnostic, syntax("odin")))
 	testing.expectf(t, len(messages) == len(expected), "got %v", messages[:])
 	for want, index in expected do if index < len(messages) do testing.expect_value(t, messages[index], want)
 }
@@ -306,7 +306,7 @@ test_language_errors :: proc(t: ^testing.T) {
 		"this dynamic array holds `int`, not `string`",
 	}
 	messages := make([dynamic]string, context.temp_allocator)
-	for diagnostic in diagnostics do append(&messages, diagnostic_message(diagnostic))
+	for diagnostic in diagnostics do append(&messages, diagnostic_text(diagnostic, syntax("odin")))
 	testing.expectf(t, len(messages) == len(expected), "got %v", messages[:])
 	for want, index in expected do if index < len(messages) do testing.expect_value(t, messages[index], want)
 }

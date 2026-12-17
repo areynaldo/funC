@@ -14,7 +14,6 @@ C_PRIMITIVES := #partial [lang.Type_Kind]string {
 	.None    = "void ",
 	.Nil     = "void *",
 	.Bool    = "int ",
-	.Int     = "long ",
 	.I8      = "signed char ",
 	.I16     = "short ",
 	.I32     = "funC_i32 ",

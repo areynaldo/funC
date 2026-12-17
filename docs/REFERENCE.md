@@ -63,7 +63,7 @@ switch value in shape { case Circle: ... }
 
 | | |
 |---|---|
-| Types | `int`, `i8` `i16` `i32` `i64`, `u8` `u16` `u32` `u64`, `f32` `f64`, `bool`, and `string` (bytes and a length, like Odin's: `len`, `s[i]` is a `u8`, `s[a:b]`, `==` and `<`, `for b in s`); `[N]T`, `[]T`, `[dynamic]T`, `#soa[N]T`, `^T`, `Allocator`, `proc(T) -> U`; `struct`, `union`, `enum`, `bit_set`, `distinct`, and names for the types above (`Callback :: proc(int)`) |
+| Types | `i8` `i16` `i32` `i64`, `u8` `u16` `u32` `u64`, `f32` `f64`, `bool`, and `string` (bytes and a length, like Odin's: `len`, `s[i]` is a `u8`, `s[a:b]`, `==` and `<`, `for b in s`); `[N]T`, `[]T`, `[dynamic]T`, `#soa[N]T`, `^T`, `Allocator`, `proc(T) -> U`; `struct`, `union`, `enum`, `bit_set`, `distinct`, and names for the types above (`Callback :: proc(int)`) |
 | Values | Literals that take the type asked of them (`x: f32 = 1`), `Point{1, 2}`, `[3]int{...}`, `[]int{1, 2}` (lives to the end of the procedure), `[dynamic]int{1, 2}`, `Flags{Flag.A}`, `&x`, `p^`, `p.x` through a pointer, `a[i]`, `a[low:high]`, `T(x)` conversions, `nil` |
 | Statements | `x: T`, `x: T = v`, `+=` `-=` `*=` `/=`, `for i in a..<b` / `a..=b`, `for x in collection`, `switch` (no fall through), `switch v in union_value`, `break`, `continue`, `defer`, `#no_bounds_check { }` |
 | Generics | `proc(a: $T, b: T) -> T` and `^$T`, `[]$T`: instantiated per call, one C function each |
@@ -120,3 +120,11 @@ The tree remembers which spelling the source used (a mark on the node, like a bl
 spelling of that name writes the node that way again, even where its `when` would not choose it, so `a |> f()` stays as
 typed. Any other view ignores the mark and writes the usual call, and the mark never changes the program. A spelling
 without a `when` is only ever written where the source used it.
+
+## There is no `int`
+
+The integer types have the width their name says: `i8` to `i64`, `u8` to `u64`. An integer literal with nothing around it to say
+otherwise is an `i32`, and so are `len` and `cap`. A view may give any type a spelling of its own with `type.NAME = spelling`, so the
+Odin, Go, Python, C, Lua and Lisp views write `i32` as `int`, Haskell writes `Int`, and a project that wants Odin's 64-bit `int` says
+`type.i64 = int` in its own syntax file. The tree and the canonical `.func` text hold `i32`; error messages follow the view they are
+shown in.

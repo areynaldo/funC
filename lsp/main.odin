@@ -540,7 +540,7 @@ handle :: proc(body: []byte) {
 		errors := make([]string, len(diagnostics), context.temp_allocator)
 		for diagnostic, index in diagnostics {
 			line, column := lang.line_column(params.text, diagnostic.start)
-			errors[index] = fmt.tprintf("%d:%d: %s", line, column, lang.diagnostic_message(diagnostic))
+			errors[index] = fmt.tprintf("%d:%d: %s", line, column, lang.diagnostic_text(diagnostic, from))
 		}
 		respond(message.id, Compile_Result{root != 0 && len(diagnostics) == 0, output, errors})
 

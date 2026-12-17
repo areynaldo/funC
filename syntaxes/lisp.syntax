@@ -5,6 +5,8 @@ extension = .flisp
 comment   = ;
 layout    = free
 
+type.i32 = int
+
 file   = '(package ' package ')' declarations*line
 import = '(import ' path:string ')'
 directive = '(directive ' name ' ' arguments+' ' [' ' target] ')'

@@ -3,14 +3,14 @@
 
     (var "limit" (int 32))
 
-    (proc "fib" (params (param "n" (type "int"))) (type "int")
+    (proc "fib" (params (param "n" (type "i32"))) (type "i32")
         (block
             (if (lt (id "n") (int 2))
                 (block
                     (return (id "n"))))
             (return (add (call (id "fib") (sub (id "n") (int 1))) (call (id "fib") (sub (id "n") (int 2)))))))
 
-    (proc "fizzbuzz" (params (param "i" (type "int"))) (type "string")
+    (proc "fizzbuzz" (params (param "i" (type "i32"))) (type "string")
         (block
             (if (eq (mod (id "i") (int 15)) (int 0))
                 (block

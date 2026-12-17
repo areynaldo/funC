@@ -13,8 +13,8 @@ alias := greeting
 hello :: proc() {
     name := greeting
     fmt.println(name, "and \"quotes\"")
-    int := "reserved in C"
-    fmt.print(int)
+    register := "reserved in C"
+    fmt.print(register)
     fmt.println()
 }
 main :: proc() {
@@ -54,9 +54,9 @@ static void hello(void)
         (void)name;
         funC_print_string(name); putchar(' '); funC_print_string(funC_string("and \"quotes\"", 12L)); putchar('\n');
         {
-            funC_String int_ = funC_string("reserved in C", 13L);
-            (void)int_;
-            funC_print_string(int_);
+            funC_String register_ = funC_string("reserved in C", 13L);
+            (void)register_;
+            funC_print_string(register_);
             putchar('\n');
         }
     }
@@ -141,12 +141,12 @@ test_language :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(diagnostics), 0)
 	fragments := []string {
 		"#include <string.h>", // only because strings are compared
-		"static long fib(long n);", // prototypes first
-		"static long limit = 15L + 1L;", // a constant expression at file scope
-		"return fib(n - 1L) + fib(n - 2L);",
-		"while ((i < limit) && (!(i == 3L)))", // every operation in parentheses, none around the whole
+		"static funC_i32 fib(funC_i32 n);", // prototypes first
+		"static funC_i32 limit = 15 + 1;", // a constant expression at file scope
+		"return fib(n - 1) + fib(n - 2);",
+		"while ((i < limit) && (!(i == 3)))", // every operation in parentheses, none around the whole
 		"if (funC_string_compare(word, funC_string(\"y\", 1L)) != 0)",
-		"printf(\"%ld\", (long)i); putchar(' '); printf(\"%ld\", (long)fib(i)); putchar(' '); fputs((i > 2L) ? \"true\" : \"false\", stdout); putchar('\\n');",
+		"printf(\"%ld\", (long)i); putchar(' '); printf(\"%ld\", (long)fib(i)); putchar(' '); fputs((i > 2) ? \"true\" : \"false\", stdout); putchar('\\n');",
 		"return 0;", // main's bare return
 	}
 	for fragment in fragments do testing.expectf(t, strings.contains(output, fragment), "missing %q in\n%s", fragment, output)

@@ -6,6 +6,7 @@ comment   = --
 group     = '(' ')'
 
 # what this view calls the primitive types
+type.i32 = int
 type.f64 = number
 type.bool = boolean
 

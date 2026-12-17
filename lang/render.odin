@@ -52,6 +52,11 @@ default_help :: proc(diagnostic: Diagnostic) -> string {
 	return ""
 }
 
+// the message of a diagnostic as the view the program was written in would say it (`int`, not `i32`)
+diagnostic_text :: proc(diagnostic: Diagnostic, syntax: ^Syntax, allocator := context.temp_allocator) -> string {
+	return respell(syntax, diagnostic_message(diagnostic, allocator))
+}
+
 // messages name types as the language does (`int`, `f64`); in a view with other spellings they're
 // written the way that view would: `isize` in Rust, `double` in C. Only what's inside backticks changes
 respell :: proc(syntax: ^Syntax, text: string) -> string {

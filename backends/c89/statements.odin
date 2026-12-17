@@ -290,7 +290,7 @@ expression_statement :: proc(generator: ^Generator, expression: lang.Node_Id) {
 print_value :: proc(generator: ^Generator, argument: lang.Node_Id) -> string {
 	text := value(generator, argument, true)
 	#partial switch lang.underlying_kind(generator.tree, generator.tree.types[argument]) {
-	case .Int, .I8, .I16, .I32, .Enum: return temporary(generator, "printf(\"%%ld\", (long)%s);", value(generator, argument))
+	case .I8, .I16, .I32, .Enum: return temporary(generator, "printf(\"%%ld\", (long)%s);", value(generator, argument))
 	case .U8, .U16, .U32, .Bit_Set:    return temporary(generator, "printf(\"%%lu\", (unsigned long)%s);", value(generator, argument))
 	case .I64:                         return temporary(generator, "%s(%s);", print_64_helper(generator, true), text)
 	case .U64:                         return temporary(generator, "%s(%s);", print_64_helper(generator, false), text)

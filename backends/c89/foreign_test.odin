@@ -58,9 +58,9 @@ test_foreign_declarations_come_from_the_header :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(c, "abs(-5)"))
 	testing.expect(t, strings.contains(c, "strlen(\"hello\")")) // a literal is a C string where one is asked for
 	// the second argument of #foreign is the name C has
-	testing.expect(t, strings.contains(c, "labs(-9L)"))
+	testing.expect(t, strings.contains(c, "labs(-9)"))
 	// a struct of constants is an initializer, in field order
-	testing.expect(t, strings.contains(c, "static const Point ORIGIN = {3L, 4L};"))
+	testing.expect(t, strings.contains(c, "static const Point ORIGIN = {3, 4};"))
 }
 
 @(test)

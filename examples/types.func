@@ -11,7 +11,7 @@
                     (assign (id "total") (add (mul (id "total") (int 31)) (call (id "u32") (id "byte"))))))
             (return (id "total"))))
 
-    (proc "count_of" (params (param "text" (type "string")) (param "letter" (type "u8"))) (type "int")
+    (proc "count_of" (params (param "text" (type "string")) (param "letter" (type "u8"))) (type "i32")
         (block
             (var "count" (int 0))
             (for_range "i" (int 0) (call (id "len") (id "text"))

@@ -72,7 +72,7 @@ metaprogram_generates_declarations :: proc(t: ^testing.T) {
 	c := c89.generate(&tree, root, &diagnostics, context.temp_allocator)
 	testing.expect(t, strings.contains(c, "tens"))
 	testing.expect(t, !strings.contains(c, "table"))
-	testing.expect(t, strings.contains(c, "return 30L"))
+	testing.expect(t, strings.contains(c, "return 30"))
 }
 
 @(test)

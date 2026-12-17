@@ -102,8 +102,8 @@ COMMENTED_FUNC :: `; Says hello.
     ; Point is a place.
     (struct "Point"
         ; the column
-        (param "x" (type "int")) ; from the left
-        (param "y" (type "int")) ; last one
+        (param "x" (type "i32")) ; from the left
+        (param "y" (type "i32")) ; last one
         ))`
 
 // every syntax prints the comments and reads them back

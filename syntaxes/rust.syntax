@@ -6,7 +6,6 @@ comment   = //
 group     = '(' ')'
 
 # what this view calls the primitive types
-type.int = isize
 type.string = String
 
 file   = 'mod ' package ';' declarations*line

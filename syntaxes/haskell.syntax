@@ -10,10 +10,9 @@ layout    = indent
 group     = '(' ')'
 
 # what this view calls the primitive types
-type.int = Int
 type.i8 = Int8
 type.i16 = Int16
-type.i32 = Int32
+type.i32 = Int
 type.i64 = Int64
 type.u8 = Word8
 type.u16 = Word16

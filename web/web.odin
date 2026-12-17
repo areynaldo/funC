@@ -88,7 +88,7 @@ convert :: proc "c" (source_pointer: [^]u8, source_length: int, from_pointer: [^
 		if len(diagnostics) == 0 do lang.check(&tree, root, &diagnostics)
 		output: string
 		if root != 0 && len(diagnostics) == 0 do output = c89.generate(&tree, root, &diagnostics, context.temp_allocator)
-		report(&problems, source, diagnostics[:])
+		report(&problems, source, diagnostics[:], reader)
 		set_result(output, strings.join(problems[:], "\n", context.temp_allocator))
 		free_all(context.temp_allocator)
 		return len(problems)
@@ -98,7 +98,7 @@ convert :: proc "c" (source_pointer: [^]u8, source_length: int, from_pointer: [^
 		set_result("", fmt.tprintf("0:0: no view named %q", to))
 		return 1
 	}
-	report(&problems, source, diagnostics[:])
+	report(&problems, source, diagnostics[:], reader)
 	text := ""
 	if root != 0 do text = lang.print_tree(&tree, writer, root, context.temp_allocator)
 	set_result(text, strings.join(problems[:], "\n", context.temp_allocator))
@@ -106,10 +106,10 @@ convert :: proc "c" (source_pointer: [^]u8, source_length: int, from_pointer: [^
 	return len(problems)
 }
 
-report :: proc(problems: ^[dynamic]string, source: string, diagnostics: []lang.Diagnostic) {
+report :: proc(problems: ^[dynamic]string, source: string, diagnostics: []lang.Diagnostic, syntax: ^lang.Syntax) {
 	for diagnostic in diagnostics {
 		line, column := lang.line_column(source, diagnostic.start)
-		append(problems, fmt.tprintf("%d:%d: %s", line, column, lang.diagnostic_message(diagnostic, context.temp_allocator)))
+		append(problems, fmt.tprintf("%d:%d: %s", line, column, lang.diagnostic_text(diagnostic, syntax, context.temp_allocator)))
 	}
 }
 

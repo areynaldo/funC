@@ -16,9 +16,9 @@
         (param "weight" (type "f32")))
 
     (struct "Cat"
-        (param "lives" (type "int")))
+        (param "lives" (type "i32")))
     (struct "Dog"
-        (param "tricks" (type "int")))
+        (param "tricks" (type "i32")))
     (struct "Bird"
         (param "wingspan" (type "f32")))
     (union "Pet"
@@ -28,7 +28,7 @@
 
     (struct "Zoo"
         (param "animals" (array (id "CAPACITY") (type "Animal")))
-        (param "count" (type "int"))
+        (param "count" (type "i32"))
         (param "fed_grams" (type "u64")))
 
     (proc "kind_name" (params (param "kind" (type "Kind"))) (type "string")
@@ -41,14 +41,14 @@
                 (case ()
                     (return (str "bird"))))))
 
-    (proc "column" (params (param "text" (type "string")) (param "width" (type "int")))
+    (proc "column" (params (param "text" (type "string")) (param "width" (type "i32")))
         (block
             (expr (call (select (id "fmt") "print") (id "text")))
             (for_range "i" (call (id "len") (id "text")) (id "width")
                 (block
                     (expr (call (select (id "fmt") "print") (str " ")))))))
 
-    (proc "number_column" (params (param "value" (type "int")) (param "width" (type "int")))
+    (proc "number_column" (params (param "value" (type "i32")) (param "width" (type "i32")))
         (block
             (expr (call (select (id "fmt") "print") (id "value")))
             (var "digits" (int 1))
@@ -61,7 +61,7 @@
                 (block
                     (expr (call (select (id "fmt") "print") (str " ")))))))
 
-    (proc "rule" (params (param "width" (type "int")))
+    (proc "rule" (params (param "width" (type "i32")))
         (block
             (for_range "i" (int 0) (id "width")
                 (block
@@ -116,7 +116,7 @@
                     (var "animal" (index (select (id "zoo") "animals") (id "i")))
                     (expr (call (id "column") (select (id "animal") "name") (id "NAME_WIDTH")))
                     (expr (call (id "column") (call (id "kind_name") (select (id "animal") "kind")) (int 6)))
-                    (expr (call (id "number_column") (call (id "int") (select (id "animal") "age")) (int 5)))
+                    (expr (call (id "number_column") (call (id "i32") (select (id "animal") "age")) (int 5)))
                     (expr (call (select (id "fmt") "print") (select (id "animal") "weight")))
                     (expr (call (select (id "fmt") "println") (str " kg")))))
             (expr (call (id "rule") (int 30)))))

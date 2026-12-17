@@ -12,8 +12,7 @@ Type_Kind :: enum u8 {
 	None, // what a call to a procedure without a result gives
 	Nil, // the type of `nil`, which fits pointers, procedures and unions
 	Bool,
-	Int, // the integers: at least as wide as their name says, C89 has no exact sizes
-	I8,
+	I8, // the integers have the width their name says. There is no `int`: a syntax may spell i32 that way (`type.i32 = int`)
 	I16,
 	I32,
 	I64, // C89 has no 64-bit integer: the backend spells it with the compiler's extension
@@ -44,7 +43,7 @@ TYPE_INVALID :: Type(Type_Kind.Invalid)
 TYPE_NONE :: Type(Type_Kind.None)
 TYPE_NIL :: Type(Type_Kind.Nil)
 TYPE_BOOL :: Type(Type_Kind.Bool)
-TYPE_INT :: Type(Type_Kind.Int)
+TYPE_I32 :: Type(Type_Kind.I32) // what an integer literal is with nothing to say otherwise, and what `len` is
 TYPE_F64 :: Type(Type_Kind.F64)
 TYPE_STRING :: Type(Type_Kind.String)
 TYPE_CSTRING :: Type(Type_Kind.CString)
@@ -52,7 +51,7 @@ TYPE_ALLOCATOR :: Type(Type_Kind.Allocator)
 
 // the names of the primitive types in source
 PRIMITIVE_NAMES := #partial [Type_Kind]string {
-	.Bool = "bool", .Int = "int", .I8 = "i8", .I16 = "i16", .I32 = "i32", .I64 = "i64",
+	.Bool = "bool", .I8 = "i8", .I16 = "i16", .I32 = "i32", .I64 = "i64",
 	.U8 = "u8", .U16 = "u16", .U32 = "u32", .U64 = "u64", .F32 = "f32", .F64 = "f64", .String = "string", .CString = "cstring", .Allocator = "Allocator",
 }
 
@@ -136,7 +135,7 @@ underlying_kind :: proc(tree: ^Tree, type: Type) -> Type_Kind {
 	return tree.type_entries[underlying(tree, type)].kind
 }
 
-is_integer :: proc(kind: Type_Kind) -> bool {return kind >= .Int && kind <= .U64}
+is_integer :: proc(kind: Type_Kind) -> bool {return kind >= .I8 && kind <= .U64}
 is_float :: proc(kind: Type_Kind) -> bool {return kind == .F32 || kind == .F64}
 is_numeric :: proc(kind: Type_Kind) -> bool {return is_integer(kind) || is_float(kind)}
 is_unsigned :: proc(kind: Type_Kind) -> bool {return kind >= .U8 && kind <= .U64}
