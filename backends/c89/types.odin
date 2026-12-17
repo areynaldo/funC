@@ -17,11 +17,11 @@ C_PRIMITIVES := #partial [lang.Type_Kind]string {
 	.Int     = "long ",
 	.I8      = "signed char ",
 	.I16     = "short ",
-	.I32     = "long ",
+	.I32     = "funC_i32 ",
 	.I64     = "funC_i64 ",
 	.U8      = "unsigned char ",
 	.U16     = "unsigned short ",
-	.U32     = "unsigned long ",
+	.U32     = "funC_u32 ",
 	.U64     = "funC_u64 ",
 	.F32     = "float ",
 	.F64     = "double ",
@@ -35,7 +35,7 @@ C_PRIMITIVES := #partial [lang.Type_Kind]string {
 c_type :: proc(generator: ^Generator, type: lang.Type) -> string {
 	entry := generator.tree.type_entries[type]
 	#partial switch entry.kind {
-	case .Allocator, .String, .I64, .U64:
+	case .Allocator, .String, .I64, .U64, .I32, .U32:
 		define_type(generator, type)
 	case .Array, .Soa_Array, .Slice, .Dynamic_Array, .Procedure, .Struct, .Union, .Enum:
 		define_type(generator, type)
@@ -92,7 +92,7 @@ define_type :: proc(generator: ^Generator, type: lang.Type) {
 	tree := generator.tree
 	entry := tree.type_entries[type]
 	#partial switch entry.kind {
-	case .Array, .Soa_Array, .Slice, .Dynamic_Array, .Procedure, .Struct, .Union, .Enum, .Allocator, .String, .I64, .U64:
+	case .Array, .Soa_Array, .Slice, .Dynamic_Array, .Procedure, .Struct, .Union, .Enum, .Allocator, .String, .I64, .U64, .I32, .U32:
 	case:
 		return
 	}
@@ -118,6 +118,11 @@ define_type :: proc(generator: ^Generator, type: lang.Type) {
 	case .String:
 		// what Odin's string is: where the bytes are and how many. They need no 0 after them
 		strings.write_string(out, "typedef struct {\n    const char *data;\n    long length;\n} funC_String;\n")
+	case .I32, .U32:
+		// exactly 32 bits, where `long` is 64 (Linux, macOS) and where it is 32 (Windows): int is 32 on both
+		strings.write_string(out, "#include <limits.h>\n#if UINT_MAX == 0xFFFFFFFFUL\ntypedef int funC_i32;\ntypedef unsigned int funC_u32;\n#else\ntypedef long funC_i32;\ntypedef unsigned long funC_u32;\n#endif\n")
+		generator.defined_types[lang.Type(lang.Type_Kind.I32)] = true
+		generator.defined_types[lang.Type(lang.Type_Kind.U32)] = true
 	case .I64, .U64:
 		// C89 has no 64-bit integer; compilers that are not strict about it have one
 		strings.write_string(out, "#if defined(_MSC_VER)\ntypedef __int64 funC_i64;\ntypedef unsigned __int64 funC_u64;\n#elif defined(__GNUC__)\n__extension__ typedef long long funC_i64;\n__extension__ typedef unsigned long long funC_u64;\n#else\ntypedef long funC_i64;\ntypedef unsigned long funC_u64;\n#endif\n")

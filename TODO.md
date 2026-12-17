@@ -149,6 +149,8 @@ Guiding rules:
 - [x] Tests that build the output as strict C89 with a C compiler when one is on the PATH, run it and compare what it prints (`backends/c89/features_test.odin`).
 - [x] Arrays, slices, `#soa`, unions, literals and generics become structs and generated functions, declared in the order C needs; every local and parameter is `(void)`-ed so `-Werror` never trips on an unused one.
 - [x] The generated C builds with `-std=c89 -pedantic -Wall -Wextra -Werror` whatever the program leaves unused (`funC_keep` mentions every static name), and a local made from the one it hides (`n := n * 2`) reads the old one. Both found by `fuzz_pipeline`.
+- [x] `i32` and `u32` are exactly 32 bits on every platform (`funC_i32`, `funC_u32`, from `limits.h`): `long` is 64 bits on Linux and macOS, so a `u32` checksum didn't wrap there. Found by running CI's steps in a Linux container.
+- [ ] `int` is `long`: 32 bits on Windows and 64 on Linux, so an `int` handed to a C function that takes `int` can warn. Decide what `int` is.
 - [ ] A small backend interface (`generate(tree, root, diagnostics) -> text`) once there is a second backend.
 
 ## 8. Render output

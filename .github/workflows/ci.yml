@@ -27,7 +27,9 @@ jobs:
           odin build cli -out:funC
           odin build lsp -out:funC-lsp
       - name: Browser build
-        run: odin build web -target:js_wasm32 -out:func.wasm
+        run: |
+          sudo apt-get install -y lld
+          odin build web -target:js_wasm32 -out:func.wasm
       - name: Examples build as strict C89
         run: |
           for f in examples/fib.func examples/fizzbuzz.func examples/showcase.func examples/types.func examples/zoo.func; do

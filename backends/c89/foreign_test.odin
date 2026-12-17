@@ -11,7 +11,7 @@ FOREIGN_PROGRAM :: `package main
 import "core:fmt"
 
 #link("m")
-#foreign("stdlib.h") abs :: proc(value: int) -> int {}
+#foreign("stdlib.h") abs :: proc(value: i32) -> i32 {}
 #foreign("string.h") strlen :: proc(text: cstring) -> int {}
 #foreign("stdlib.h") div_t :: struct {
     quot: int,
@@ -55,7 +55,7 @@ test_foreign_declarations_come_from_the_header :: proc(t: ^testing.T) {
 	// nothing is defined or declared for them: no prototype, no typedef, no renamed names
 	testing.expect(t, !strings.contains(c, "static long abs("))
 	testing.expect(t, !strings.contains(c, "typedef struct div_t"))
-	testing.expect(t, strings.contains(c, "abs(-5L)"))
+	testing.expect(t, strings.contains(c, "abs(-5)"))
 	testing.expect(t, strings.contains(c, "strlen(\"hello\")")) // a literal is a C string where one is asked for
 	// the second argument of #foreign is the name C has
 	testing.expect(t, strings.contains(c, "labs(-9L)"))

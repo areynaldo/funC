@@ -42,7 +42,7 @@ number_literal :: proc(generator: ^Generator, text: string, type: lang.Type, is_
 		c_integer := c_type_name(generator, type)
 		if value <= 2147483647 do return temporary(generator, "((%s)%dL)", c_integer, value)
 		return temporary(generator, "(((%s)%dUL << 32) | (%s)%dUL)", c_integer, value >> 32, c_integer, value & 0xFFFFFFFF)
-	case kind == .Int, kind == .I32: return temporary(generator, "%sL", text)
+	case kind == .Int:             return temporary(generator, "%sL", text)
 	}
 	return text
 }
