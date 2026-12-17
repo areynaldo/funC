@@ -1,0 +1,146 @@
+package raylib
+
+// raylib 6.x for funC: the part of the C API that a small game needs. Written once, here, in the
+// Odin view; it works from every view. Names are the C names (the way Odin's vendor:raylib writes them
+// without a prefix), and `import "vendor:raylib"` brings them in as they are.
+//
+// To build a program that uses it: a project with `include` (where raylib.h is), `libs` (where
+// libraylib.a is) and, on Windows, `flags = -lopengl32 -lgdi32 -lwinmm -lshell32 -luser32`.
+// `funC build` does the rest.
+
+#link("raylib")
+
+// ---- types ----
+
+#foreign("raylib.h") Vector2 :: struct {
+    x: f32,
+    y: f32,
+}
+
+#foreign("raylib.h") Rectangle :: struct {
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+}
+
+#foreign("raylib.h") Color :: struct {
+    r: u8,
+    g: u8,
+    b: u8,
+    a: u8,
+}
+
+// ---- window and frame ----
+
+#foreign("raylib.h") InitWindow :: proc(width: int, height: int, title: cstring) {}
+#foreign("raylib.h") CloseWindow :: proc() {}
+#foreign("raylib.h") WindowShouldClose :: proc() -> bool {}
+#foreign("raylib.h") SetWindowTitle :: proc(title: cstring) {}
+#foreign("raylib.h") SetConfigFlags :: proc(flags: u32) {}
+#foreign("raylib.h") GetScreenWidth :: proc() -> int {}
+#foreign("raylib.h") GetScreenHeight :: proc() -> int {}
+#foreign("raylib.h") SetTargetFPS :: proc(fps: int) {}
+#foreign("raylib.h") GetFrameTime :: proc() -> f32 {}
+#foreign("raylib.h") GetTime :: proc() -> f64 {}
+#foreign("raylib.h") GetFPS :: proc() -> int {}
+#foreign("raylib.h") SetTraceLogLevel :: proc(level: int) {}
+#foreign("raylib.h") BeginDrawing :: proc() {}
+#foreign("raylib.h") EndDrawing :: proc() {}
+#foreign("raylib.h") ClearBackground :: proc(color: Color) {}
+#foreign("raylib.h") TakeScreenshot :: proc(file_name: cstring) {}
+
+// ---- input ----
+
+#foreign("raylib.h") IsKeyPressed :: proc(key: int) -> bool {}
+#foreign("raylib.h") IsKeyDown :: proc(key: int) -> bool {}
+#foreign("raylib.h") IsKeyReleased :: proc(key: int) -> bool {}
+#foreign("raylib.h") GetKeyPressed :: proc() -> int {}
+#foreign("raylib.h") IsMouseButtonPressed :: proc(button: int) -> bool {}
+#foreign("raylib.h") IsMouseButtonDown :: proc(button: int) -> bool {}
+#foreign("raylib.h") GetMouseX :: proc() -> int {}
+#foreign("raylib.h") GetMouseY :: proc() -> int {}
+#foreign("raylib.h") GetMousePosition :: proc() -> Vector2 {}
+
+// ---- random ----
+
+#foreign("raylib.h") SetRandomSeed :: proc(seed: u32) {}
+#foreign("raylib.h") GetRandomValue :: proc(low: int, high: int) -> int {}
+
+// ---- shapes ----
+
+#foreign("raylib.h") DrawLine :: proc(x1: int, y1: int, x2: int, y2: int, color: Color) {}
+#foreign("raylib.h") DrawLineEx :: proc(start: Vector2, end: Vector2, thickness: f32, color: Color) {}
+#foreign("raylib.h") DrawCircle :: proc(x: int, y: int, radius: f32, color: Color) {}
+#foreign("raylib.h") DrawCircleV :: proc(center: Vector2, radius: f32, color: Color) {}
+#foreign("raylib.h") DrawEllipse :: proc(x: int, y: int, radius_h: f32, radius_v: f32, color: Color) {}
+#foreign("raylib.h") DrawRectangle :: proc(x: int, y: int, width: int, height: int, color: Color) {}
+#foreign("raylib.h") DrawRectangleRec :: proc(rectangle: Rectangle, color: Color) {}
+#foreign("raylib.h") DrawRectangleLines :: proc(x: int, y: int, width: int, height: int, color: Color) {}
+#foreign("raylib.h") DrawRectangleGradientV :: proc(x: int, y: int, width: int, height: int, top: Color, bottom: Color) {}
+#foreign("raylib.h") DrawRectangleRounded :: proc(rectangle: Rectangle, roundness: f32, segments: int, color: Color) {}
+#foreign("raylib.h") DrawTriangle :: proc(a: Vector2, b: Vector2, c: Vector2, color: Color) {}
+#foreign("raylib.h") DrawPoly :: proc(center: Vector2, sides: int, radius: f32, rotation: f32, color: Color) {}
+
+// ---- collisions ----
+
+#foreign("raylib.h") CheckCollisionRecs :: proc(a: Rectangle, b: Rectangle) -> bool {}
+#foreign("raylib.h") CheckCollisionCircleRec :: proc(center: Vector2, radius: f32, rectangle: Rectangle) -> bool {}
+#foreign("raylib.h") CheckCollisionPointRec :: proc(point: Vector2, rectangle: Rectangle) -> bool {}
+
+// ---- text ----
+
+#foreign("raylib.h") DrawText :: proc(text: cstring, x: int, y: int, size: int, color: Color) {}
+#foreign("raylib.h") DrawFPS :: proc(x: int, y: int) {}
+#foreign("raylib.h") MeasureText :: proc(text: cstring, size: int) -> int {}
+// C's printf-style TextFormat takes any arguments; funC has no varargs, so this is the one-integer form
+#foreign("raylib.h", "TextFormat") FormatInt :: proc(format: cstring, value: int) -> cstring {}
+
+// ---- colors ----
+// the header defines these as macros and enums: the types and values here are what funC assumes of them
+
+#foreign("raylib.h") Fade :: proc(color: Color, alpha: f32) -> Color {}
+
+#foreign("raylib.h") LIGHTGRAY :: Color{200, 200, 200, 255}
+#foreign("raylib.h") GRAY :: Color{130, 130, 130, 255}
+#foreign("raylib.h") DARKGRAY :: Color{80, 80, 80, 255}
+#foreign("raylib.h") YELLOW :: Color{253, 249, 0, 255}
+#foreign("raylib.h") GOLD :: Color{255, 203, 0, 255}
+#foreign("raylib.h") ORANGE :: Color{255, 161, 0, 255}
+#foreign("raylib.h") PINK :: Color{255, 109, 194, 255}
+#foreign("raylib.h") RED :: Color{230, 41, 55, 255}
+#foreign("raylib.h") MAROON :: Color{190, 33, 55, 255}
+#foreign("raylib.h") GREEN :: Color{0, 228, 48, 255}
+#foreign("raylib.h") LIME :: Color{0, 158, 47, 255}
+#foreign("raylib.h") DARKGREEN :: Color{0, 117, 44, 255}
+#foreign("raylib.h") SKYBLUE :: Color{102, 191, 255, 255}
+#foreign("raylib.h") BLUE :: Color{0, 121, 241, 255}
+#foreign("raylib.h") DARKBLUE :: Color{0, 82, 172, 255}
+#foreign("raylib.h") PURPLE :: Color{200, 122, 255, 255}
+#foreign("raylib.h") VIOLET :: Color{135, 60, 190, 255}
+#foreign("raylib.h") BEIGE :: Color{211, 176, 131, 255}
+#foreign("raylib.h") BROWN :: Color{127, 106, 79, 255}
+#foreign("raylib.h") WHITE :: Color{255, 255, 255, 255}
+#foreign("raylib.h") BLACK :: Color{0, 0, 0, 255}
+#foreign("raylib.h") BLANK :: Color{0, 0, 0, 0}
+#foreign("raylib.h") RAYWHITE :: Color{245, 245, 245, 255}
+
+// ---- keys and buttons ----
+
+#foreign("raylib.h") KEY_SPACE :: 32
+#foreign("raylib.h") KEY_ESCAPE :: 256
+#foreign("raylib.h") KEY_ENTER :: 257
+#foreign("raylib.h") KEY_RIGHT :: 262
+#foreign("raylib.h") KEY_LEFT :: 263
+#foreign("raylib.h") KEY_DOWN :: 264
+#foreign("raylib.h") KEY_UP :: 265
+#foreign("raylib.h") KEY_P :: 80
+#foreign("raylib.h") KEY_R :: 82
+
+#foreign("raylib.h") MOUSE_BUTTON_LEFT :: 0
+#foreign("raylib.h") MOUSE_BUTTON_RIGHT :: 1
+
+#foreign("raylib.h") FLAG_VSYNC_HINT :: 64
+#foreign("raylib.h") FLAG_MSAA_4X_HINT :: 32
+#foreign("raylib.h") FLAG_WINDOW_RESIZABLE :: 4
+#foreign("raylib.h") LOG_NONE :: 7
