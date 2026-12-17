@@ -1,0 +1,88 @@
+# A Rust-like view.
+name      = rust
+title     = Rust
+extension = .frs
+comment   = //
+group     = '(' ')'
+
+# what this view calls the primitive types
+type.int = isize
+type.string = String
+
+file   = 'mod ' package ';' declarations*line
+import = 'use ' path:string ';'
+var    = 'let mut ' name ' = ' value ';'
+typed_var = 'let mut ' name ': ' type [' = ' value] ';'
+const  = 'const ' name ' = ' value ';'
+alias  = 'type ' name ' = ' type ';'
+struct = 'struct ' name ' {' indent softline fields*','line dedent softline '}'
+union  = 'union ' name ' {' variants*', ' '}'
+enum   = 'enum ' name ' {' members*', ' '}'
+member = name [' = ' value]
+assign = target ' = ' value ';'
+add_assign = target ' += ' value ';'
+sub_assign = target ' -= ' value ';'
+mul_assign = target ' *= ' value ';'
+div_assign = target ' /= ' value ';'
+proc   = 'fn ' name '(' parameters*', ' ')' [' -> ' result] ' ' body
+param  = name ': ' type
+type   = name
+array  = '[' element '; ' length ']'
+slice  = '&[' element ']'
+dynamic_array = 'Vec<' element '>'
+pointer = '&mut ' element
+block  = '{' indent statements*line dedent newline '}'
+expr   = expression ';'
+if     = 'if ' condition ' ' then [' else ' otherwise]
+while  = 'while ' condition ' ' body
+for_range = 'for ' variable ' in ' from '..' to ' ' body
+for_through = 'for ' variable ' in ' from '..=' to ' ' body
+for_each = 'for ' variable ' in ' collection ' ' body
+switch = 'match ' subject ' {' indent cases*line dedent newline '}'
+type_switch = 'switch ' binding ' in ' subject ' {' indent cases*line dedent newline '}'
+case   = 'case' [' ' values*', '] ':' indent body*line dedent
+break  = 'break;'
+continue = 'continue;'
+return = 'return' [' ' value] ';'
+call   = function '(' arguments*', ' ')'
+select = base '.' name
+index  = base '[' index ']'
+deref  = '*' operand
+address = '&' operand
+or     = left ' || ' right
+and    = left ' && ' right
+eq     = left ' == ' right
+ne     = left ' != ' right
+lt     = left ' < ' right
+le     = left ' <= ' right
+gt     = left ' > ' right
+ge     = left ' >= ' right
+add    = left ' + ' right
+sub    = left ' - ' right
+mul    = left ' * ' right
+div    = left ' / ' right
+mod    = left ' % ' right
+bit_or = left ' | ' right
+bit_xor = left ' ^ ' right
+bit_and = left ' & ' right
+shl    = left ' << ' right
+shr    = left ' >> ' right
+neg    = '-' operand
+not    = '!' operand
+id     = name
+str    = value:string
+int    = value:number
+float  = value:float
+distinct = 'struct ' name '(' base ')' ';'
+bit_set = 'bitset ' name '<' element '>' ';'
+poly   = '$' name
+soa_array = 'Soa<' length ', ' element '>'
+proc_type = 'fn(' parameters*', ' ')' [' -> ' result]
+no_bounds_check = 'unsafe ' body
+defer  = 'defer ' statement
+slice_of = base '[' [low] '..' [high] ']'
+literal = type '{' elements*', ' '}'
+bit_not = '~' operand
+in     = left ' in ' right
+directive = '#[' name '(' arguments*', ' ')' ']' [' ' target]
+field  = name ': ' value

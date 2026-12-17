@@ -9,20 +9,71 @@ comment   = --
 layout    = indent
 group     = '(' ')'
 
+# what this view calls the primitive types
+type.int = Int
+type.i8 = Int8
+type.i16 = Int16
+type.i32 = Int32
+type.i64 = Int64
+type.u8 = Word8
+type.u16 = Word16
+type.u32 = Word32
+type.u64 = Word64
+type.f32 = Float
+type.f64 = Double
+type.bool = Bool
+type.string = String
+
 file   = 'module ' package ' where' declarations*line
 import = 'import ' path:string
+directive = '#' name '(' arguments*', ' ')' [' ' target]
+typed_var = name ' :: ' type [' = ' value]
+const = 'const ' name ' = ' value
+alias = 'type ' name ' = ' type
+distinct = 'newtype ' name ' = ' base
+struct = 'data ' name ' where' indent fields*line dedent
+union = 'data ' name ' = ' variants*' | '
+enum = 'enum ' name ' = ' members*' | '
+member = name [' = ' value]
+bit_set = 'bitset ' name ' = ' element
 var    = name ' = ' value
 assign = target ' <- ' value
+add_assign = target ' += ' value
+sub_assign = target ' -= ' value
+mul_assign = target ' *= ' value
+div_assign = target ' /= ' value
 proc   = name parameters+' ' [' -> ' result] ' = do' body
 param  = '(' name ' :: ' type ')'
 type   = name
+poly = '$' name
+proc_type = 'proc(' parameters*', ' ')' [' -> ' result]
+array = '[' length ']' element
+soa_array = '#soa[' length ']' element
+slice = '[]' element
+dynamic_array = '[dynamic]' element
+pointer = '^' element
 block  = indent statements*line dedent
 expr   = expression
 if     = 'if ' condition ' then' then [newline 'else' otherwise]
 while  = 'while ' condition ' do' body
+no_bounds_check = 'unchecked do' body
+for_range = 'for ' variable ' in ' from ' ..< ' to ' do' body
+for_through = 'for ' variable ' in ' from ' ..= ' to ' do' body
+for_each = 'for ' variable ' in ' collection ' do' body
+switch = 'switch ' subject ' of' indent cases*line dedent
+type_switch = 'switch ' binding ' in ' subject ' of' indent cases*line dedent
+case = [values*', ' else 'default'] ' ->' indent body*line dedent
 return = 'return' [' ' value]
-call   = function!call ' ' arguments*' '!neg!not|'()'
+break = 'break'
+continue = 'continue'
+defer = 'defer ' statement
+call   = function!call ' ' arguments*' '!neg!not!address|'()'
 select = base '.' name
+index = base '[' index ']'
+slice_of = base '[' [low] ':' [high] ']'
+deref = operand '^'
+bit_not = 'complement ' operand
+address = '&' operand
 or     = left ' || ' right
 and    = left ' && ' right
 eq     = left ' == ' right
@@ -31,13 +82,22 @@ lt     = left ' < ' right
 le     = left ' <= ' right
 gt     = left ' > ' right
 ge     = left ' >= ' right
+in = left ' in ' right
 add    = left ' + ' right
 sub    = left ' - ' right
 mul    = left ' * ' right
 div    = left ' `div` ' right
 mod    = left ' `mod` ' right
+bit_or = left ' .|. ' right
+bit_xor = left ' .^. ' right
+bit_and = left ' .&. ' right
+shl = left ' << ' right
+shr = left ' >> ' right
 neg    = '-' operand
 not    = 'not ' operand
+field   = name ' = ' value
+literal = type '{' elements*', ' '}'
 id     = name
 str    = value:string
 int    = value:number
+float = value:float

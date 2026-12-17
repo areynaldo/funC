@@ -1,0 +1,96 @@
+# A Go-like view.
+name      = go
+title     = Go
+extension = .fgo
+comment   = //
+group     = '(' ')'
+
+# what this view calls the primitive types
+type.i8 = int8
+type.i16 = int16
+type.i32 = int32
+type.i64 = int64
+type.u8 = uint8
+type.u16 = uint16
+type.u32 = uint32
+type.u64 = uint64
+type.f32 = float32
+type.f64 = float64
+
+file   = 'package ' package declarations*line
+import = 'import ' path:string
+var    = name ' := ' value
+typed_var = 'var ' name ' ' type [' = ' value]
+const  = 'const ' name ' = ' value
+alias  = 'type ' name ' = ' type
+struct = 'type ' name ' struct {' indent fields*line dedent newline '}'
+assign = target ' = ' value
+add_assign = target ' += ' value
+sub_assign = target ' -= ' value
+mul_assign = target ' *= ' value
+div_assign = target ' /= ' value
+proc   = 'func ' name '(' parameters*', ' ')' [' ' result] ' ' body
+param  = name ' ' type
+type   = name
+array  = '[' length ']' element
+slice  = '[]' element
+pointer = '*' element
+block  = '{' indent statements*line dedent newline '}'
+expr   = expression
+if     = 'if ' condition ' ' then [' else ' otherwise]
+while  = 'for ' condition ' ' body
+for_each = 'for _, ' variable ' := range ' collection ' ' body
+switch = 'switch ' subject ' {' cases*line newline '}'
+type_switch = 'switch ' binding ' in ' subject ' {' cases*line newline '}'
+case   = 'case' [' ' values*', '] ':' indent body*line dedent
+break  = 'break'
+continue = 'continue'
+defer  = 'defer ' statement
+return = 'return' [' ' value]
+call   = function '(' arguments*', ' ')'
+select = base '.' name
+index  = base '[' index ']'
+deref  = '*' operand
+address = '&' operand
+or     = left ' || ' right
+and    = left ' && ' right
+eq     = left ' == ' right
+ne     = left ' != ' right
+lt     = left ' < ' right
+le     = left ' <= ' right
+gt     = left ' > ' right
+ge     = left ' >= ' right
+add    = left ' + ' right
+sub    = left ' - ' right
+mul    = left ' * ' right
+div    = left ' / ' right
+mod    = left ' % ' right
+bit_or = left ' | ' right
+bit_xor = left ' ^ ' right
+bit_and = left ' & ' right
+shl    = left ' << ' right
+shr    = left ' >> ' right
+neg    = '-' operand
+not    = '!' operand
+bit_not = '^' operand
+id     = name
+str    = value:string
+int    = value:number
+float  = value:float
+distinct = 'type ' name ' distinct ' base
+union  = 'type ' name ' union {' variants*'; ' '}'
+enum   = 'type ' name ' enum {' members*', ' '}'
+member = name [' = ' value]
+bit_set = 'type ' name ' bitset[' element ']'
+poly   = '$' name
+soa_array = 'soa[' length ']' element
+dynamic_array = 'vec[' element ']'
+proc_type = 'func(' parameters*', ' ')' [' ' result]
+no_bounds_check = 'unchecked ' body
+for_range = 'for ' variable ' := ' from '..<' to ' ' body
+for_through = 'for ' variable ' := ' from '..=' to ' ' body
+slice_of = base '[' [low] ':' [high] ']'
+literal = type '{' elements*', ' '}'
+in     = left ' in ' right
+directive = '@' name '(' arguments*', ' ')' [' ' target]
+field  = name ': ' value

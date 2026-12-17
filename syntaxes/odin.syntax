@@ -8,17 +8,51 @@ group     = '(' ')'
 file   = 'package ' package declarations*line
 import = 'import ' path:string
 var    = name ' := ' value
+typed_var = name ': ' type [' = ' value]
+alias = name ' :: ' type
+const = name ' :: ' value
+struct = name ' :: struct {' indent softline fields*','line dedent softline '}'
+union = name ' :: union {' variants*', ' '}'
+enum = name ' :: enum {' members*', ' '}'
+member = name [' = ' value]
+bit_set = name ' :: bit_set[' element ']'
+distinct = name ' :: distinct ' base
 assign = target ' = ' value
+add_assign = target ' += ' value
+sub_assign = target ' -= ' value
+mul_assign = target ' *= ' value
+div_assign = target ' /= ' value
 proc   = name ' :: proc(' parameters*', ' ')' [' -> ' result] ' ' body
 param  = name ': ' type
 type   = name
-block  = '{' indent statements*line dedent newline '}'
+poly = '$' name
+array = '[' length ']' element
+soa_array = '#soa[' length ']' element
+slice = '[]' element
+dynamic_array = '[dynamic]' element
+pointer = '^' element
+proc_type = 'proc(' parameters*', ' ')' [' -> ' result]
+block  = '{' indent statements*line dedent softline '}'
+directive = '#' name ['(' arguments*', ' ')'] [' ' target]
+no_bounds_check = '#no_bounds_check ' body
 expr   = expression
 if     = 'if ' condition ' ' then [' else ' otherwise]
 while  = 'for ' condition ' ' body
+for_range = 'for ' variable ' in ' from '..<' to ' ' body
+for_through = 'for ' variable ' in ' from '..=' to ' ' body
+for_each = 'for ' variable ' in ' collection ' ' body
+type_switch = 'switch ' binding ' in ' subject ' {' cases*line newline '}'
+switch = 'switch ' subject ' {' cases*line newline '}'
+case = 'case' [' ' values*', '] ':' indent body*line dedent
+break = 'break'
+continue = 'continue'
+defer = 'defer ' statement
 return = 'return' [' ' value]
 call   = function '(' arguments*', ' ')'
 select = base '.' name
+index = base '[' index ']'
+slice_of = base '[' [low] ':' [high] ']'
+deref = operand '^'
 or     = left ' || ' right
 and    = left ' && ' right
 eq     = left ' == ' right
@@ -27,13 +61,24 @@ lt     = left ' < ' right
 le     = left ' <= ' right
 gt     = left ' > ' right
 ge     = left ' >= ' right
+in = left ' in ' right
 add    = left ' + ' right
 sub    = left ' - ' right
 mul    = left ' * ' right
 div    = left ' / ' right
 mod    = left ' % ' right
+bit_or = left ' | ' right
+bit_xor = left ' ~ ' right
+bit_and = left ' & ' right
+shl = left ' << ' right
+shr = left ' >> ' right
 neg    = '-' operand
 not    = '!' operand
+bit_not = '~' operand
+address = '&' operand
+field = name ' = ' value
+literal = type '{' elements*', ' '}'
 id     = name
 str    = value:string
+float  = value:float
 int    = value:number

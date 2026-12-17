@@ -14,6 +14,10 @@
 #              type elsewhere are kept too, one at most
 #   group      parentheses for this syntax, written where precedence needs them, like (a + b) * c
 #              (default '(' ')')
+#   type.NAME  what this view calls a primitive type, one word: `type.f64 = double`. NAME is
+#              bool int i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 string. The tree keeps the
+#              primitive's own name, so the same program reads `double` here and `f64` in Odin.
+#              A spelling can't be used as any other name in this view
 #
 # Rules: one per node kind, `kind = parts...`. Parts are:
 #   'text'          literal text ('it\'s' and '\\' escape)
@@ -31,39 +35,99 @@
 # absent and go inside [ ]. A kind with no rule is written in its .func tree form.
 #   file     package declarations        import  path
 #   var      name value                  assign  target value
+#   typed_var name type value?           const   name value
+#   alias    name type                   distinct name base
+#   struct   name fields                 union   name variants
+#   enum     name members                member  name value?
+#   bit_set  name element
 #   proc     name parameters result? body
-#   param    name type                   type    name
+#   param    name type                   type    name       poly  name ($T)
+#   array soa_array  length element      slice dynamic_array pointer  element
+#   proc_type parameters result?
 #   block    statements                  expr    expression
+#   no_bounds_check body                 add_assign sub_assign mul_assign div_assign  target value
 #   if       condition then otherwise?   while   condition body
+#   for_range for_through  variable from to body     for_each  variable collection body
+#   switch   subject cases               type_switch  binding subject cases
+#   case     values body                 defer   statement      break continue (no fields)
 #   return   value?
 #   call     function arguments          select  base name
-#   or and eq ne lt le gt ge add sub mul div mod    left right
-#   neg not  operand
-#   id       name     str  value     int  value
+#   index    base index                  slice_of  base low? high?       deref  operand
+#   literal  type elements               address bit_not neg not  operand
+#   or and eq ne lt le gt ge in add sub mul div mod bit_or bit_xor bit_and shl shr    left right
+#   id       name     str  value     int  value     float  value:float
 #   unparsed text   (how a line that didn't parse is stored; without a rule it's written as typed)
 #
-# Operators bind the same in every syntax, tightest first: select, call, neg not,
-# mul div mod, add sub, lt le gt ge, eq ne, and, or.
+# Operators bind the same in every syntax, tightest first: select index slice_of deref, call,
+# neg not bit_not address, mul div mod bit_and shl shr, add sub bit_or bit_xor, lt le gt ge in, eq ne, and, or.
+# Kinds this file doesn't spell are written in the tree form (see func.syntax). Words used in the
+# spelling of a kind (`index`, `pointer`, ...) can't be names in a syntax that falls back to it.
 name      = c
 title     = C
 extension = .fc
 comment   = //
 group     = '(' ')'
 
+# what this view calls the primitive types
+type.i8 = int8_t
+type.i16 = int16_t
+type.i32 = int32_t
+type.i64 = int64_t
+type.u8 = uint8_t
+type.u16 = uint16_t
+type.u32 = uint32_t
+type.u64 = uint64_t
+type.f32 = float
+type.f64 = double
+
 file   = 'package ' package ';' declarations*line
 import = '#include ' path:string
+directive = '#pragma ' name '(' arguments*', ' ')' [' ' target]
 var    = 'auto ' name ' = ' value ';'
+typed_var = type ' ' name [' = ' value] ';'
+const  = 'const auto ' name ' = ' value ';'
+alias  = 'typedef ' type ' ' name ';'
+distinct = 'typedef distinct ' base ' ' name ';'
+struct = 'struct ' name ' {' indent fields*line dedent newline '}' ';'
+union  = 'union ' name ' {' indent softline variants*','line dedent softline '}' ';'
+enum   = 'enum ' name ' {' indent softline members*','line dedent softline '}' ';'
+member = name [' = ' value]
+bit_set = 'bit_set<' element '> ' name ';'
 assign = target ' = ' value ';'
+add_assign = target ' += ' value ';'
+sub_assign = target ' -= ' value ';'
+mul_assign = target ' *= ' value ';'
+div_assign = target ' /= ' value ';'
 proc   = [result ' ' else 'void '] name '(' parameters*', '|'void' ') ' body
 param  = type ' ' name
 type   = name
+poly   = '$' name
+array  = '[' length ']' element
+soa_array = '#soa[' length ']' element
+slice  = '[]' element
+dynamic_array = '[dynamic]' element
+pointer = '^' element
+proc_type = 'proc(' parameters*', ' ')' [' -> ' result]
 block  = '{' indent statements*line dedent newline '}'
+no_bounds_check = '#pragma no_bounds_check ' body
 expr   = expression ';'
 if     = 'if (' condition ') ' then [' else ' otherwise]
 while  = 'while (' condition ') ' body
+for_range = 'for (' variable ' : ' from '..<' to ') ' body
+for_through = 'for (' variable ' : ' from '..=' to ') ' body
+for_each = 'for (' variable ' : ' collection ') ' body
+type_switch = 'switch (' subject ' as ' binding ') {' cases*line newline '}'
+switch = 'switch (' subject ') {' cases*line newline '}'
+case   = ['case ' values*', ' else 'default'] ':' indent body*line dedent
+break  = 'break' ';'
+continue = 'continue' ';'
+defer  = 'defer ' statement
 return = 'return' [' ' value] ';'
 call   = function '(' arguments*', ' ')'
 select = base '.' name
+index  = base '[' index ']'
+slice_of = base '[' [low] ':' [high] ']'
+deref  = '*' operand
 or     = left ' || ' right
 and    = left ' && ' right
 eq     = left ' == ' right
@@ -72,13 +136,24 @@ lt     = left ' < ' right
 le     = left ' <= ' right
 gt     = left ' > ' right
 ge     = left ' >= ' right
+in     = left ' in ' right
 add    = left ' + ' right
 sub    = left ' - ' right
 mul    = left ' * ' right
 div    = left ' / ' right
 mod    = left ' % ' right
+bit_or = left ' | ' right
+bit_xor = left ' ^ ' right
+bit_and = left ' & ' right
+shl    = left ' << ' right
+shr    = left ' >> ' right
 neg    = '-' operand
 not    = '!' operand
+bit_not = '~' operand
+address = '&' operand
+field  = name ' = ' value
+literal = type '{' elements*', ' '}'
 id     = name
 str    = value:string
 int    = value:number
+float  = value:float

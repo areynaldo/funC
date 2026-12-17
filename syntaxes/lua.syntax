@@ -5,6 +5,10 @@ extension = .flua
 comment   = --
 group     = '(' ')'
 
+# what this view calls the primitive types
+type.f64 = number
+type.bool = boolean
+
 file   = 'module ' package declarations*line
 import = 'require ' path:string
 var    = 'local ' name ' = ' value
@@ -16,6 +20,13 @@ block  = indent statements*line dedent
 expr   = expression
 if     = 'if ' condition ' then' then [newline 'else' otherwise] newline 'end'
 while  = 'while ' condition ' do' body newline 'end'
+no_bounds_check = 'unchecked do' body newline 'end'
+for_range = 'for ' variable ' in ' from ' ..< ' to ' do' body newline 'end'
+for_through = 'for ' variable ' in ' from ' ..= ' to ' do' body newline 'end'
+for_each = 'for ' variable ' in ' collection ' do' body newline 'end'
+switch = 'switch ' subject ' do' indent cases*line dedent newline 'end'
+type_switch = 'switch ' binding ' in ' subject ' do' indent cases*line dedent newline 'end'
+case = 'case' [' ' values*', '] ':' indent body*line dedent
 return = 'return' [' ' value]
 call   = function '(' arguments*', ' ')'
 select = base '.' name
@@ -37,3 +48,41 @@ not    = 'not ' operand
 id     = name
 str    = value:string
 int    = value:number
+float = value:float
+typed_var = 'local ' name ': ' type [' = ' value]
+const  = 'const ' name ' = ' value
+alias  = 'type ' name ' = ' type
+distinct = 'distinct ' name ' = ' base
+struct = 'struct ' name ' = {' fields*', ' '}'
+union  = 'union ' name ' = ' variants*' | '
+enum   = 'enum ' name ' = {' members*', ' '}'
+member = name [' = ' value]
+bit_set = 'bitset ' name ' = ' element
+poly   = '$' name
+array  = 'array<' length ', ' element '>'
+soa_array = 'soa<' length ', ' element '>'
+slice  = 'slice<' element '>'
+dynamic_array = 'vec<' element '>'
+pointer = 'ptr<' element '>'
+proc_type = 'function(' parameters*', ' ')' [': ' result]
+add_assign = target ' += ' value
+sub_assign = target ' -= ' value
+mul_assign = target ' *= ' value
+div_assign = target ' /= ' value
+defer  = 'defer ' statement
+break  = 'break'
+continue = 'continue'
+index  = base '[' index ']'
+slice_of = base '[' [low] ':' [high] ']'
+deref  = operand '^'
+address = '&' operand
+literal = type '{' elements*', ' '}'
+field  = name ' = ' value
+in     = left ' in ' right
+bit_or = left ' | ' right
+bit_xor = left ' ~ ' right
+bit_and = left ' & ' right
+shl    = left ' << ' right
+shr    = left ' >> ' right
+bit_not = '~' operand
+directive = '@' name '(' arguments*', ' ')' [' ' target]
