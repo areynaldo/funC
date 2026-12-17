@@ -131,9 +131,26 @@ render_diagnostic :: proc(builder: ^strings.Builder, path, source: string, diagn
 	carets := strings.repeat("^", width, context.temp_allocator)
 	paint(builder, color, RED, label != "" ? fmt.tprintf("%s %s", carets, label) : carets)
 	strings.write_byte(builder, '\n')
-	if help != "" {
+	note := rule_note(diagnostic)
+	related_line, related_column := 0, 0
+	if diagnostic.related != {} do related_line, related_column = line_column(source, diagnostic.related[0])
+	if help != "" || note != "" || related_line > 0 {
 		strings.write_string(builder, gutter)
 		paint(builder, color, BLUE, " |\n")
+	}
+	if note != "" {
+		strings.write_string(builder, gutter)
+		paint(builder, color, BLUE, " = ")
+		paint(builder, color, CYAN, "note")
+		fmt.sbprintf(builder, ": %s\n", note)
+	}
+	if related_line > 0 {
+		strings.write_string(builder, gutter)
+		paint(builder, color, BLUE, " = ")
+		paint(builder, color, CYAN, "note")
+		fmt.sbprintf(builder, ": `%s` at line %d, column %d is never closed\n", source[diagnostic.related[0]:diagnostic.related[1]], related_line, related_column)
+	}
+	if help != "" {
 		strings.write_string(builder, gutter)
 		paint(builder, color, BLUE, " = ")
 		paint(builder, color, CYAN, "help")
@@ -152,10 +169,22 @@ render_summary :: proc(builder: ^strings.Builder, count: int, color: bool) {
 	strings.write_byte(builder, '\n')
 }
 
+// "while reading a `call`": the rule that was open where a parse error happened, when that says something
+rule_note :: proc(diagnostic: Diagnostic) -> string {
+	if diagnostic.code != .Expected do return ""
+	#partial switch diagnostic.rule {
+	case .None, .File, .Unparsed, .ExpressionStatement: return ""
+	}
+	return fmt.tprintf("while reading a `%s`", KIND_NAMES[diagnostic.rule])
+}
+
 // the message and its suggestion, for a place with no room to draw: an editor's hover
 diagnostic_with_help :: proc(diagnostic: Diagnostic, syntax: ^Syntax = nil, allocator := context.temp_allocator) -> string {
 	message := respell(syntax, diagnostic_message(diagnostic, allocator))
 	help := respell(syntax, diagnostic.help != "" ? diagnostic.help : default_help(diagnostic))
+	note := rule_note(diagnostic)
+	if note != "" do message = fmt.aprintf("%s\nnote: %s", message, note, allocator = allocator)
+	if diagnostic.related != {} do message = fmt.aprintf("%s\nnote: the bracket that was opened earlier is never closed", message, allocator = allocator)
 	if help == "" do return message
 	return fmt.aprintf("%s\nhelp: %s", message, help, allocator = allocator)
 }

@@ -171,11 +171,20 @@ Range :: struct {
 	start, end: Position,
 }
 
+Related_Information :: struct {
+	location: struct {
+		uri:   string,
+		range: Range,
+	},
+	message:  string,
+}
+
 Diagnostic :: struct {
 	range:    Range,
 	severity: int, // 1 = error
 	source:   string,
 	message:  string,
+	related_information: []Related_Information `json:"relatedInformation,omitempty"`, // an opening bracket that was never closed
 }
 
 Publish_Diagnostics :: struct {
@@ -309,6 +318,13 @@ publish :: proc(uri, text: string, diagnostics: []lang.Diagnostic, syntax: ^lang
 			severity = 1,
 			source   = "funC",
 			message  = lang.diagnostic_with_help(diagnostic, syntax),
+		}
+		if diagnostic.related != {} {
+			related := make([]Related_Information, 1, context.temp_allocator)
+			related[0].location.uri = uri
+			related[0].location.range = {lsp_position(text, int(diagnostic.related[0])), lsp_position(text, int(diagnostic.related[1]))}
+			related[0].message = "this bracket is never closed"
+			published[index].related_information = related
 		}
 	}
 	notify("textDocument/publishDiagnostics", Publish_Diagnostics{uri, published})

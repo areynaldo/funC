@@ -670,6 +670,8 @@ Diagnostic :: struct {
 	detail:         string,
 	label:          string, // what to say under the underlined code: "expected `int`, found a string"
 	help:           string, // a suggestion: "a similar name exists: `fib`"
+	rule:           Node_Kind, // Expected: the innermost rule that was open where it failed ("in this call")
+	related:        [2]u32, // Expected: where an opening bracket that was never closed is; both 0 for none
 	numbers:        [3]i32, // Argument_Count: least, most (-1 = any), given
 	expected:       [8]Expectation,
 	expected_count: u8,
@@ -1001,6 +1003,10 @@ Parser :: struct {
 	// everything that would have been accepted at the furthest position any rule reached:
 	// that's where the real mistake is
 	fail_position:  int,
+	fail_rule:      Node_Kind, // the innermost rule open where it failed, and how deep that was
+	fail_depth:     int,
+	rule:           Node_Kind, // the rule being read now
+	rule_depth:     int,
 	expected:       [8]Expectation,
 	expected_count: u8,
 	continue_at:    int, // where an expression could go on with an operator, a call or a member
@@ -1071,6 +1077,8 @@ Failure :: struct {
 	position:     int,
 	expected:     [8]Expectation,
 	expected_count: u8,
+	rule:         Node_Kind, // the innermost rule that was open at that position, to say "in this call"
+	depth:        int,
 }
 
 // `expectation` could have been written at `position`; only the furthest position is kept
@@ -1079,6 +1087,9 @@ expect :: proc(parser: ^Parser, position: int, expectation: Expectation) {
 	if position > parser.fail_position {
 		parser.fail_position = position
 		parser.expected_count = 0
+		parser.fail_rule, parser.fail_depth = parser.rule, parser.rule_depth
+	} else if parser.rule_depth > parser.fail_depth {
+		parser.fail_rule, parser.fail_depth = parser.rule, parser.rule_depth
 	}
 	if expectation.text == "" do return
 	for &known in parser.expected[:parser.expected_count] {
@@ -1108,6 +1119,9 @@ merge_failure :: proc(parser: ^Parser, failure: Failure) {
 	if failure.position > parser.fail_position {
 		parser.fail_position = failure.position
 		parser.expected_count = 0
+		parser.fail_rule, parser.fail_depth = failure.rule, failure.depth
+	} else if failure.depth > parser.fail_depth {
+		parser.fail_rule, parser.fail_depth = failure.rule, failure.depth
 	}
 	for expectation in failure.expected[:failure.expected_count] do expect(parser, failure.position, expectation)
 }
@@ -1136,7 +1150,42 @@ expected_diagnostic :: proc(parser: ^Parser) -> Diagnostic {
 		detail = description,
 		expected = parser.expected,
 		expected_count = parser.expected_count,
+		rule = parser.fail_rule,
+		related = unclosed_bracket(parser.source, parser.fail_position, parser.expected[:parser.expected_count]),
 	}
+}
+
+// where the bracket that a missing `)`, `]` or `}` would have closed was opened: the last one before `position` that was
+// never closed. Strings and the syntax's comments are skipped. {0, 0} when nothing is expected to close, or nothing is open
+unclosed_bracket :: proc(source: string, position: int, expected: []Expectation) -> [2]u32 {
+	wanted: u8
+	for expectation in expected do if expectation.literal && len(expectation.text) == 1 && strings.index_byte(")]}", expectation.text[0]) >= 0 do wanted = expectation.text[0]
+	if wanted == 0 do return {}
+	opened := make([dynamic]int, 0, 16, context.temp_allocator)
+	index, limit := 0, min(position, len(source))
+	for index < limit {
+		character := source[index]
+		switch character {
+		case '"', '\'':
+			// a string: to its closing quote on the same line
+			index += 1
+			for index < limit && source[index] != character && source[index] != '\n' {
+				if source[index] == '\\' do index += 1
+				index += 1
+			}
+		case '(', '[', '{':
+			append(&opened, index)
+		case ')', ']', '}':
+			if len(opened) > 0 do pop(&opened)
+		}
+		index += 1
+	}
+	closing := [3]u8{')', ']', '}'}
+	for len(opened) > 0 {
+		at := pop(&opened)
+		if closing[strings.index_byte("([{", source[at])] == wanted do return {u32(at), u32(at + 1)}
+	}
+	return {}
 }
 
 // a rule that starts with a slot accepting its own kind (like `$function(...)`) is postfix:
@@ -1260,17 +1309,17 @@ parse_rule :: proc(parser: ^Parser, kind: Node_Kind, first_child: Node_Id) -> (N
 		merge_failure(parser, parser.failures[index])
 		return 0, false
 	}
-	outer := Failure{parser.fail_position, parser.expected, parser.expected_count}
-	parser.fail_position, parser.expected_count = 0, 0
+	outer := Failure{parser.fail_position, parser.expected, parser.expected_count, parser.fail_rule, parser.fail_depth}
+	parser.fail_position, parser.expected_count, parser.fail_rule, parser.fail_depth = 0, 0, .None, 0
 	attempts := parser.attempts
 	node, ok := parse_rule_from_start(parser, kind, 0)
-	own := Failure{parser.fail_position, parser.expected, parser.expected_count}
+	own := Failure{parser.fail_position, parser.expected, parser.expected_count, parser.fail_rule, parser.fail_depth}
 	// a rule that fails at once costs less to run again than to look up
 	if !ok && parser.attempts - attempts > MEMO_WORTH {
 		parser.failed[key] = u32(len(parser.failures))
 		append(&parser.failures, own)
 	}
-	parser.fail_position, parser.expected, parser.expected_count = outer.position, outer.expected, outer.expected_count
+	parser.fail_position, parser.expected, parser.expected_count, parser.fail_rule, parser.fail_depth = outer.position, outer.expected, outer.expected_count, outer.rule, outer.depth
 	merge_failure(parser, own)
 	return node, ok
 }
@@ -1280,6 +1329,9 @@ MEMO_WORTH :: 1 // attempts a failed rule must have made inside it to be worth k
 parse_rule_from_start :: proc(parser: ^Parser, kind: Node_Kind, first_child: Node_Id) -> (Node_Id, bool) {
 	zone(.Rule_Body)
 	parser.attempts += 1
+	saved_rule := parser.rule
+	parser.rule, parser.rule_depth = kind, parser.rule_depth + 1
+	defer parser.rule, parser.rule_depth = saved_rule, parser.rule_depth - 1
 	skip_space(parser)
 	node := Node {
 		kind  = kind,

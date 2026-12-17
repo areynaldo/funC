@@ -779,3 +779,20 @@ test_int_is_only_a_spelling :: proc(t: ^testing.T) {
 		testing.expect_value(t, len(again), 0)
 	}
 }
+
+// a parse error says which rule was open and where the bracket it wanted closed was opened
+@(test)
+test_parse_error_names_rule_and_bracket :: proc(t: ^testing.T) {
+	tree: Tree
+	tree_init(&tree)
+	defer tree_destroy(&tree)
+	source := "package main\nmain :: proc() {\n    x := add(1, 2\n    y := 3\n}\n"
+	_, diagnostics := parse(&tree, syntax("odin"), source)
+	if !testing.expect(t, len(diagnostics) > 0) do return
+	d := diagnostics[0]
+	testing.expect_value(t, d.rule, Node_Kind.FunctionCall)
+	testing.expect_value(t, rule_note(d), "while reading a `call`")
+	testing.expect(t, d.related != {})
+	testing.expect_value(t, source[d.related[0]:d.related[1]], "(")
+	testing.expect(t, strings.contains(diagnostic_with_help(d), "never closed"))
+}
