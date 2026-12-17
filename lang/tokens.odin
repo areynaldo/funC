@@ -45,8 +45,13 @@ atom_token :: proc(kind: Node_Kind, part: Syntax_Part_Kind) -> (token: Token_Kin
 	case .File:                     return part == .Quoted ? .String : .Namespace, false
 	case .FunctionDeclaration:      return .Function, true
 	case .Parameter:                return .Parameter, true
-	case .VariableDeclaration:      return .Variable, true
-	case .Type:                     return .Type, false
+	case .VariableDeclaration, .TypedVariable, .ConstantDeclaration, .ForRange, .ForRangeInclusive, .ForEach, .TypeSwitch:
+		return .Variable, true
+	case .StructDeclaration, .UnionDeclaration, .EnumDeclaration, .BitSetDeclaration, .DistinctDeclaration:
+		return .Type, true
+	case .EnumMember:               return .Property, true
+	case .Type, .PolymorphicType:   return .Type, false
+	case .FloatLiteral:             return .Number, false
 	case .Selector:                 return .Property, false
 	}
 	return .Variable, false

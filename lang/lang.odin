@@ -32,19 +32,47 @@ Node_Kind :: enum u8 {
 	None,
 	Unparsed,
 	File,
+	Directive, // `#assert(x)` on its own, or `#name(args) declaration`: the one way to extend the language with annotations (directives.odin)
 	Import,
-	VariableDeclaration,
+	VariableDeclaration, // name := value
+	TypedVariable, // name: type = value
+	StructDeclaration,
+	UnionDeclaration,
+	EnumDeclaration,
+	BitSetDeclaration,
+	DistinctDeclaration,
 	FunctionDeclaration,
-	Parameter,
+	AliasDeclaration, // `Operation :: proc(int) -> int`: another name for a type that isn't a plain name
+	ConstantDeclaration,
+	Parameter, // a procedure parameter or a struct field
+	EnumMember,
 	Type,
+	PolymorphicType, // `$T`: a parameter type a generic procedure is instantiated with
 	Block,
+	NoBoundsCheck,
 	Assignment,
+	AddAssignment,
+	SubtractAssignment,
+	MultiplyAssignment,
+	DivideAssignment,
+	ForRange, // `for i in 0..<n`
+	ForRangeInclusive, // `for i in 0..=n`
+	ForEach, // `for x in array`
 	If,
 	While,
+	TypeSwitch, // `switch shape in union_value`, before Switch: its subject would read as `shape in union_value`
+	Switch,
+	Case,
+	Break,
+	Continue,
+	Defer,
 	Return,
 	ExpressionStatement,
 	FunctionCall,
 	Selector,
+	Index,
+	SliceExpression,
+	Dereference,
 	Or,
 	And,
 	Equal,
@@ -53,15 +81,34 @@ Node_Kind :: enum u8 {
 	LessEqual,
 	Greater,
 	GreaterEqual,
+	In, // set membership: `Flag.A in flags`
 	Add,
 	Subtract,
 	Multiply,
 	Divide,
 	Remainder,
+	BitOr,
+	BitXor,
+	BitAnd,
+	ShiftLeft,
+	ShiftRight,
 	Negate,
 	Not,
+	BitNot,
+	AddressOf,
+	FieldInit, // `x = 1` inside a literal, before Identifier: it starts with a name too
+	CompositeLiteral, // `Point{1, 2}`, before Identifier: it starts with a name too
+	// the types that can stand where an expression does come after CompositeLiteral: `[2]int{1, 2}` is a
+	// literal, not the type `[2]int` followed by something
+	DynamicArrayType, // before ArrayType: `[dynamic]int` would read as an array whose length is `dynamic`
+	ArrayType,
+	SoaArrayType, // `#soa[N]Point`: one array per field instead of an array of structs
+	SliceType,
+	PointerType,
+	ProcedureType,
 	Identifier,
 	StringLiteral,
+	FloatLiteral, // before IntegerLiteral: `1.5` would read as `1`
 	IntegerLiteral,
 }
 
@@ -80,6 +127,8 @@ Node_Flag :: enum u8 {
 	// a blank line separates it from the item before, in a list of one item per line.
 	// Only set where a syntax's spacing wouldn't put one there anyway
 	Blank_Before,
+	// marked `#foreign`: the declaration lives in a C header, so there is nothing to check or write for it
+	Foreign,
 }
 
 // Everything a tree owns lives in its own arena: nodes, lists, atoms, the diagnostics of its
@@ -90,9 +139,29 @@ Tree :: struct {
 	nodes: #soa[dynamic]Node,
 	extra: [dynamic]u32, // lists: count followed by that many Node_Ids
 	atoms: Atoms,
-	types: [dynamic]Type, // per node, filled by check: what each expression evaluates to
+	// per node, filled by check: what each expression evaluates to, ...
+	types: [dynamic]Type,
+	// ... what an expression is silently converted to (a value stored in a union), 0 for nothing, ...
+	targets: [dynamic]Type,
+	// ... and what a call turns out to be
+	calls: [dynamic]Call_Info,
+	type_entries: #soa[dynamic]Type_Entry, // every type there is: a Type is an index into this
+	type_lookup: map[[4]u32]Type,
+	type_lists: [dynamic]Type, // procedure parameters: a count followed by that many types
+	instances: [dynamic]Instance, // the generic procedures instantiated by check
 	tokens: [dynamic]Token, // what each piece of the parsed text is, for highlighting
+	uids: [dynamic]Node_Uid, // per node, kept across parses of the same document (identity.odin)
+	no_memo: bool, // parse without remembering failures: slower on mistakes, and what the tests compare against
+	stats: Parse_Stats, // what the last parse cost, to hold it to a budget (see budget_test.odin)
+	next_uid: Node_Uid, // outside the arena: it survives tree_reset, so uids are never reused
 	arena: virtual.Arena,
+}
+
+// Counted in rule attempts rather than time: the same on every machine, so a budget can be exact
+Parse_Stats :: struct {
+	rule_attempts: int, // every time a rule was tried, in both passes
+	reran:         bool, // the filtered pass found a problem and the text was parsed again to report it
+	rerun_attempts: int, // how many of the attempts were the second pass
 }
 
 tree_init :: proc(tree: ^Tree) {
@@ -124,7 +193,16 @@ tree_setup :: proc(tree: ^Tree) {
 	tree.atoms.text = make([dynamic]string, allocator)
 	tree.atoms.lookup = make(map[string]Atom, allocator)
 	tree.types = make([dynamic]Type, allocator)
+	tree.targets = make([dynamic]Type, allocator)
+	tree.calls = make([dynamic]Call_Info, allocator)
+	tree.type_entries = make_soa(#soa[dynamic]Type_Entry, allocator)
+	tree.type_lookup = make(map[[4]u32]Type, allocator)
+	tree.type_lists = make([dynamic]Type, allocator)
+	append(&tree.type_lists, 0) // index 0 = no parameters
+	tree.instances = make([dynamic]Instance, allocator)
+	for kind in Type_Kind.Invalid ..= Type_Kind.Allocator do intern_type(tree, kind) // their ids are their kinds
 	tree.tokens = make([dynamic]Token, allocator)
+	tree.uids = make([dynamic]Node_Uid, allocator)
 	append(&tree.nodes, Node{}) // index 0 = none
 	append(&tree.extra, 0) // index 0 = empty list
 	intern(&tree.atoms, "") // atom 0 = empty
@@ -156,6 +234,7 @@ scratch_end :: proc(scratch: Scratch) {
 }
 
 add_node :: proc(tree: ^Tree, node: Node) -> Node_Id {
+	zone(.Add_Node)
 	append(&tree.nodes, node)
 	return Node_Id(len(tree.nodes) - 1)
 }
@@ -179,44 +258,51 @@ atom_text :: proc(tree: ^Tree, atom: Atom) -> string {
 // ---- what each node kind holds ----
 
 BINARY :: bit_set[Node_Kind] {
-	.Or, .And, .Equal, .NotEqual, .Less, .LessEqual, .Greater, .GreaterEqual,
-	.Add, .Subtract, .Multiply, .Divide, .Remainder,
+	.Or, .And, .Equal, .NotEqual, .Less, .LessEqual, .Greater, .GreaterEqual, .In,
+	.Add, .Subtract, .Multiply, .Divide, .Remainder, .BitOr, .BitXor, .BitAnd, .ShiftLeft, .ShiftRight,
 }
-UNARY :: bit_set[Node_Kind]{.Negate, .Not}
-EXPRESSION :: BINARY + UNARY + bit_set[Node_Kind]{.FunctionCall, .Selector, .Identifier, .StringLiteral, .IntegerLiteral}
+UNARY :: bit_set[Node_Kind]{.Negate, .Not, .BitNot, .AddressOf}
+EXPRESSION :: BINARY + UNARY + bit_set[Node_Kind] {
+	.FunctionCall, .Selector, .Index, .SliceExpression, .Dereference, .CompositeLiteral,
+	.Identifier, .StringLiteral, .FloatLiteral, .IntegerLiteral,
+}
+TYPE :: bit_set[Node_Kind]{.Type, .PolymorphicType, .ArrayType, .SoaArrayType, .SliceType, .DynamicArrayType, .PointerType, .ProcedureType}
+// the types that start with something no expression starts with, so they can stand where an
+// expression does: `make([]int, 4)`, `case []int:`. A plain `Type` is a name, which reads as an Identifier
+TYPE_ARGUMENT :: bit_set[Node_Kind]{.ArrayType, .SoaArrayType, .SliceType, .DynamicArrayType, .PointerType, .ProcedureType}
+EXPRESSION_OR_TYPE :: EXPRESSION + TYPE_ARGUMENT
 // Unparsed is allowed where whole lines are: syntaxes with an Unparsed rule (like .func) can read it back
-STATEMENT :: bit_set[Node_Kind]{.Unparsed, .VariableDeclaration, .Assignment, .If, .While, .Return, .ExpressionStatement}
-DECLARATION :: bit_set[Node_Kind]{.Unparsed, .Import, .VariableDeclaration, .FunctionDeclaration}
+STATEMENT :: bit_set[Node_Kind] {
+	.Unparsed, .Directive, .VariableDeclaration, .TypedVariable, .NoBoundsCheck,
+	.Assignment, .AddAssignment, .SubtractAssignment, .MultiplyAssignment, .DivideAssignment,
+	.ForRange, .ForRangeInclusive, .ForEach, .If, .While, .TypeSwitch, .Switch,
+	.Break, .Continue, .Defer, .Return, .ExpressionStatement,
+}
+DECLARATION :: bit_set[Node_Kind] {
+	.Unparsed, .Directive, .Import, .VariableDeclaration, .TypedVariable, .StructDeclaration, .UnionDeclaration,
+	.EnumDeclaration, .BitSetDeclaration, .DistinctDeclaration, .FunctionDeclaration, .AliasDeclaration, .ConstantDeclaration,
+}
+// the kinds that are one word or delimited on both sides: they never need the group around them
+PRIMARY :: bit_set[Node_Kind]{.CompositeLiteral, .Identifier, .StringLiteral, .FloatLiteral, .IntegerLiteral}
+// what a literal's braces hold: values, or `name = value` for a struct
+LITERAL_ELEMENT :: EXPRESSION + bit_set[Node_Kind]{.FieldInit}
+// statements whose expressions are followed by a `{`: a name there is not the start of a composite literal
+// (`if x == y {` would read as `y{...}`), like in Odin
+CLAUSE :: bit_set[Node_Kind]{.If, .While, .ForRange, .ForRangeInclusive, .ForEach, .Switch, .TypeSwitch}
 
 // how tightly an expression binds, the same in every syntax: `a + b * c` is `a + (b * c)`.
 // Syntax files only spell operators; where a syntax needs parentheses follows from this (see compile_syntax)
 PRECEDENCE := #partial [Node_Kind]u8 {
-	.Or             = 1,
-	.And            = 2,
-	.Equal          = 3, .NotEqual = 3,
-	.Less           = 4, .LessEqual = 4, .Greater = 4, .GreaterEqual = 4,
-	.Add            = 5, .Subtract = 5,
-	.Multiply       = 6, .Divide = 6, .Remainder = 6,
-	.Negate         = 7, .Not = 7,
-	.FunctionCall   = 8,
-	.Selector       = 9,
-	.Identifier     = 10, .StringLiteral = 10, .IntegerLiteral = 10,
-}
-
-Type :: enum u8 {
-	Invalid, // unknown or wrong: errors about it were reported already, so it's accepted everywhere
-	None, // what a call to a procedure without a result gives
-	Int,
-	Bool,
-	String,
-}
-
-TYPE_NAMES := [Type]string {
-	.Invalid = "an invalid value",
-	.None    = "nothing",
-	.Int     = "int",
-	.Bool    = "bool",
-	.String  = "string",
+	.Or               = 1,
+	.And              = 2,
+	.Equal            = 3, .NotEqual = 3,
+	.Less             = 4, .LessEqual = 4, .Greater = 4, .GreaterEqual = 4, .In = 4,
+	.Add              = 5, .Subtract = 5, .BitOr = 5, .BitXor = 5,
+	.Multiply         = 6, .Divide = 6, .Remainder = 6, .BitAnd = 6, .ShiftLeft = 6, .ShiftRight = 6,
+	.Negate           = 7, .Not = 7, .BitNot = 7, .AddressOf = 7,
+	.FunctionCall     = 8,
+	.Selector         = 9, .Index = 9, .SliceExpression = 9, .Dereference = 9,
+	.CompositeLiteral = 10, .Identifier = 10, .StringLiteral = 10, .FloatLiteral = 10, .IntegerLiteral = 10,
 }
 
 Field_Kind :: enum u8 {
@@ -239,19 +325,53 @@ KIND_NAMES := [Node_Kind]string {
 	.None                = "",
 	.Unparsed            = "unparsed",
 	.File                = "file",
+	.Directive           = "directive",
 	.Import              = "import",
 	.VariableDeclaration = "var",
+	.TypedVariable       = "typed_var",
+	.StructDeclaration   = "struct",
+	.UnionDeclaration    = "union",
+	.EnumDeclaration     = "enum",
+	.BitSetDeclaration   = "bit_set",
+	.DistinctDeclaration = "distinct",
 	.FunctionDeclaration = "proc",
+	.AliasDeclaration    = "alias",
+	.ConstantDeclaration = "const",
 	.Parameter           = "param",
+	.EnumMember          = "member",
 	.Type                = "type",
+	.PolymorphicType     = "poly",
+	.ArrayType           = "array",
+	.SoaArrayType        = "soa_array",
+	.SliceType           = "slice",
+	.DynamicArrayType    = "dynamic_array",
+	.PointerType         = "pointer",
+	.ProcedureType       = "proc_type",
 	.Block               = "block",
+	.NoBoundsCheck       = "no_bounds_check",
 	.Assignment          = "assign",
+	.AddAssignment       = "add_assign",
+	.SubtractAssignment  = "sub_assign",
+	.MultiplyAssignment  = "mul_assign",
+	.DivideAssignment    = "div_assign",
+	.ForRange            = "for_range",
+	.ForRangeInclusive   = "for_through",
+	.ForEach             = "for_each",
 	.If                  = "if",
 	.While               = "while",
+	.TypeSwitch          = "type_switch",
+	.Switch              = "switch",
+	.Case                = "case",
+	.Break               = "break",
+	.Continue            = "continue",
+	.Defer               = "defer",
 	.Return              = "return",
 	.ExpressionStatement = "expr",
 	.FunctionCall        = "call",
 	.Selector            = "select",
+	.Index               = "index",
+	.SliceExpression     = "slice_of",
+	.Dereference         = "deref",
 	.Or                  = "or",
 	.And                 = "and",
 	.Equal               = "eq",
@@ -260,61 +380,123 @@ KIND_NAMES := [Node_Kind]string {
 	.LessEqual           = "le",
 	.Greater             = "gt",
 	.GreaterEqual        = "ge",
+	.In                  = "in",
 	.Add                 = "add",
 	.Subtract            = "sub",
 	.Multiply            = "mul",
 	.Divide              = "div",
 	.Remainder           = "mod",
+	.BitOr               = "bit_or",
+	.BitXor              = "bit_xor",
+	.BitAnd              = "bit_and",
+	.ShiftLeft           = "shl",
+	.ShiftRight          = "shr",
 	.Negate              = "neg",
 	.Not                 = "not",
+	.BitNot              = "bit_not",
+	.AddressOf           = "address",
+	.FieldInit           = "field",
+	.CompositeLiteral    = "literal",
 	.Identifier          = "id",
 	.StringLiteral       = "str",
+	.FloatLiteral        = "float",
 	.IntegerLiteral      = "int",
 }
+
+LEFT_RIGHT :: []Field{{"left", .Child, 0, EXPRESSION, false}, {"right", .Child, 1, EXPRESSION, false}}
+TARGET_VALUE :: []Field{{"target", .Child, 0, EXPRESSION, false}, {"value", .Child, 1, EXPRESSION, false}}
+OPERAND :: []Field{{"operand", .Child, 0, EXPRESSION, false}}
+NAME_ONLY :: []Field{{"name", .Atom, 0, {}, false}}
+VALUE_ONLY :: []Field{{"value", .Atom, 0, {}, false}}
 
 FIELDS := #partial [Node_Kind][]Field {
 	.Unparsed            = {{"text", .Atom, 0, {}, false}},
 	.File                = {{"package", .Atom, 0, {}, false}, {"declarations", .List, 0, DECLARATION, false}},
+	.Directive           = {{"name", .Atom, 0, {}, false}, {"arguments", .List, 0, EXPRESSION_OR_TYPE, false}, {"target", .Child, 1, DECLARATION + STATEMENT, true}},
 	.Import              = {{"path", .Atom, 0, {}, false}},
 	.VariableDeclaration = {{"name", .Atom, 0, {}, false}, {"value", .Child, 0, EXPRESSION, false}},
+	.TypedVariable       = {{"name", .Atom, 0, {}, false}, {"type", .Child, 0, TYPE, false}, {"value", .Child, 1, EXPRESSION, true}},
+	.StructDeclaration   = {{"name", .Atom, 0, {}, false}, {"fields", .List, 0, {.Parameter}, false}},
+	.UnionDeclaration    = {{"name", .Atom, 0, {}, false}, {"variants", .List, 0, TYPE, false}},
+	.EnumDeclaration     = {{"name", .Atom, 0, {}, false}, {"members", .List, 0, {.EnumMember}, false}},
+	.BitSetDeclaration   = {{"name", .Atom, 0, {}, false}, {"element", .Child, 0, TYPE, false}},
+	.DistinctDeclaration = {{"name", .Atom, 0, {}, false}, {"base", .Child, 0, TYPE, false}},
 	.FunctionDeclaration = {
 		{"name", .Atom, 0, {}, false},
 		{"parameters", .List, 0, {.Parameter}, false},
-		{"result", .Child, 2, {.Type}, true},
+		{"result", .Child, 2, TYPE, true},
 		{"body", .Child, 1, {.Block}, false},
 	},
-	.Parameter           = {{"name", .Atom, 0, {}, false}, {"type", .Child, 0, {.Type}, false}},
-	.Type                = {{"name", .Atom, 0, {}, false}},
+	.AliasDeclaration    = {{"name", .Atom, 0, {}, false}, {"type", .Child, 0, TYPE_ARGUMENT, false}},
+	.ConstantDeclaration = {{"name", .Atom, 0, {}, false}, {"value", .Child, 0, EXPRESSION, false}},
+	.Parameter           = {{"name", .Atom, 0, {}, false}, {"type", .Child, 0, TYPE, false}},
+	.EnumMember          = {{"name", .Atom, 0, {}, false}, {"value", .Child, 0, EXPRESSION, true}},
+	.Type                = NAME_ONLY,
+	.PolymorphicType     = NAME_ONLY,
+	.ArrayType           = {{"length", .Child, 0, EXPRESSION, false}, {"element", .Child, 1, TYPE, false}},
+	.SoaArrayType        = {{"length", .Child, 0, EXPRESSION, false}, {"element", .Child, 1, TYPE, false}},
+	.SliceType           = {{"element", .Child, 0, TYPE, false}},
+	.DynamicArrayType    = {{"element", .Child, 0, TYPE, false}},
+	.PointerType         = {{"element", .Child, 0, TYPE, false}},
+	.ProcedureType       = {{"parameters", .List, 0, TYPE, false}, {"result", .Child, 1, TYPE, true}},
 	.Block               = {{"statements", .List, 0, STATEMENT, false}},
-	.Assignment          = {{"target", .Child, 0, EXPRESSION, false}, {"value", .Child, 1, EXPRESSION, false}},
+	.NoBoundsCheck       = {{"body", .Child, 0, {.Block}, false}},
+	.Assignment          = TARGET_VALUE,
+	.AddAssignment       = TARGET_VALUE,
+	.SubtractAssignment  = TARGET_VALUE,
+	.MultiplyAssignment  = TARGET_VALUE,
+	.DivideAssignment    = TARGET_VALUE,
+	.ForRange            = {{"variable", .Atom, 0, {}, false}, {"from", .Child, 0, EXPRESSION, false}, {"to", .Child, 1, EXPRESSION, false}, {"body", .Child, 2, {.Block}, false}},
+	.ForRangeInclusive   = {{"variable", .Atom, 0, {}, false}, {"from", .Child, 0, EXPRESSION, false}, {"to", .Child, 1, EXPRESSION, false}, {"body", .Child, 2, {.Block}, false}},
+	.ForEach             = {{"variable", .Atom, 0, {}, false}, {"collection", .Child, 0, EXPRESSION, false}, {"body", .Child, 1, {.Block}, false}},
 	.If                  = {
 		{"condition", .Child, 0, EXPRESSION, false},
 		{"then", .Child, 1, {.Block}, false},
 		{"otherwise", .Child, 2, {.Block}, true},
 	},
 	.While               = {{"condition", .Child, 0, EXPRESSION, false}, {"body", .Child, 1, {.Block}, false}},
+	.TypeSwitch          = {{"binding", .Atom, 0, {}, false}, {"subject", .Child, 0, EXPRESSION, false}, {"cases", .List, 1, {.Case}, false}},
+	.Switch              = {{"subject", .Child, 0, EXPRESSION, false}, {"cases", .List, 1, {.Case}, false}},
+	.Case                = {{"values", .List, 0, EXPRESSION_OR_TYPE, false}, {"body", .List, 1, STATEMENT, false}},
+	.Break               = {},
+	.Continue            = {},
+	.Defer               = {{"statement", .Child, 0, STATEMENT, false}},
 	.Return              = {{"value", .Child, 0, EXPRESSION, true}},
 	.ExpressionStatement = {{"expression", .Child, 0, EXPRESSION, false}},
-	.FunctionCall        = {{"function", .Child, 0, EXPRESSION, false}, {"arguments", .List, 1, EXPRESSION, false}},
+	.FunctionCall        = {{"function", .Child, 0, EXPRESSION, false}, {"arguments", .List, 1, EXPRESSION_OR_TYPE, false}},
 	.Selector            = {{"base", .Child, 0, EXPRESSION, false}, {"name", .Atom, 0, {}, false}},
-	.Or                  = {{"left", .Child, 0, EXPRESSION, false}, {"right", .Child, 1, EXPRESSION, false}},
-	.And                 = {{"left", .Child, 0, EXPRESSION, false}, {"right", .Child, 1, EXPRESSION, false}},
-	.Equal               = {{"left", .Child, 0, EXPRESSION, false}, {"right", .Child, 1, EXPRESSION, false}},
-	.NotEqual            = {{"left", .Child, 0, EXPRESSION, false}, {"right", .Child, 1, EXPRESSION, false}},
-	.Less                = {{"left", .Child, 0, EXPRESSION, false}, {"right", .Child, 1, EXPRESSION, false}},
-	.LessEqual           = {{"left", .Child, 0, EXPRESSION, false}, {"right", .Child, 1, EXPRESSION, false}},
-	.Greater             = {{"left", .Child, 0, EXPRESSION, false}, {"right", .Child, 1, EXPRESSION, false}},
-	.GreaterEqual        = {{"left", .Child, 0, EXPRESSION, false}, {"right", .Child, 1, EXPRESSION, false}},
-	.Add                 = {{"left", .Child, 0, EXPRESSION, false}, {"right", .Child, 1, EXPRESSION, false}},
-	.Subtract            = {{"left", .Child, 0, EXPRESSION, false}, {"right", .Child, 1, EXPRESSION, false}},
-	.Multiply            = {{"left", .Child, 0, EXPRESSION, false}, {"right", .Child, 1, EXPRESSION, false}},
-	.Divide              = {{"left", .Child, 0, EXPRESSION, false}, {"right", .Child, 1, EXPRESSION, false}},
-	.Remainder           = {{"left", .Child, 0, EXPRESSION, false}, {"right", .Child, 1, EXPRESSION, false}},
-	.Negate              = {{"operand", .Child, 0, EXPRESSION, false}},
-	.Not                 = {{"operand", .Child, 0, EXPRESSION, false}},
-	.Identifier          = {{"name", .Atom, 0, {}, false}},
-	.StringLiteral       = {{"value", .Atom, 0, {}, false}},
-	.IntegerLiteral      = {{"value", .Atom, 0, {}, false}},
+	.Index               = {{"base", .Child, 0, EXPRESSION, false}, {"index", .Child, 1, EXPRESSION, false}},
+	.SliceExpression     = {{"base", .Child, 0, EXPRESSION, false}, {"low", .Child, 1, EXPRESSION, true}, {"high", .Child, 2, EXPRESSION, true}},
+	.Dereference         = {{"operand", .Child, 0, EXPRESSION, false}},
+	.Or                  = LEFT_RIGHT,
+	.And                 = LEFT_RIGHT,
+	.Equal               = LEFT_RIGHT,
+	.NotEqual            = LEFT_RIGHT,
+	.Less                = LEFT_RIGHT,
+	.LessEqual           = LEFT_RIGHT,
+	.Greater             = LEFT_RIGHT,
+	.GreaterEqual        = LEFT_RIGHT,
+	.In                  = LEFT_RIGHT,
+	.Add                 = LEFT_RIGHT,
+	.Subtract            = LEFT_RIGHT,
+	.Multiply            = LEFT_RIGHT,
+	.Divide              = LEFT_RIGHT,
+	.Remainder           = LEFT_RIGHT,
+	.BitOr               = LEFT_RIGHT,
+	.BitXor              = LEFT_RIGHT,
+	.BitAnd              = LEFT_RIGHT,
+	.ShiftLeft           = LEFT_RIGHT,
+	.ShiftRight          = LEFT_RIGHT,
+	.Negate              = OPERAND,
+	.Not                 = OPERAND,
+	.BitNot              = OPERAND,
+	.AddressOf           = OPERAND,
+	.CompositeLiteral    = {{"type", .Child, 0, TYPE, false}, {"elements", .List, 1, LITERAL_ELEMENT, false}},
+	.FieldInit           = {{"name", .Atom, 0, {}, false}, {"value", .Child, 0, EXPRESSION, false}},
+	.Identifier          = NAME_ONLY,
+	.StringLiteral       = VALUE_ONLY,
+	.FloatLiteral        = VALUE_ONLY,
+	.IntegerLiteral      = VALUE_ONLY,
 }
 
 kind_by_name :: proc(name: string) -> (Node_Kind, bool) {
@@ -330,6 +512,7 @@ Syntax_Part_Kind :: enum u8 {
 	Quoted,
 	Escaped, // like Quoted, but `"` and `\` inside the text are escaped: for raw text such as Unparsed lines
 	Number, // digits
+	Float, // digits, a dot and more digits
 	Slot,
 	SlotList,
 	Newline,
@@ -344,6 +527,8 @@ Syntax_Part :: struct {
 	length:  u8, // Optional: how many of the parts after it belong to it
 	present: u8, // Optional: the fields inside it, bit n for slots[n] and bit 3 for the atom
 	before:  bool, // SlotList: the separator goes before every item, not between them
+	soft:    bool, // Newline: written as a line break, but read whether it's there or not (`{ a: int }` and the same over several lines)
+	wrap:    bool, // SlotList: a line break after every separator, and the separator after the last item too (`a,\n b,\n`)
 	text:    string, // Literal: the text. SlotList: the separator, "\n" for one item per line. Optional: written when absent
 	empty:   string, // SlotList: the text that stands for an empty list, if an empty list would be ambiguous
 	allow:   bit_set[Node_Kind], // Slot, SlotList: the kinds the field can hold
@@ -358,6 +543,8 @@ Layout :: enum u8 {
 	Free, // newlines are plain whitespace; Newline parts are optional when parsing
 }
 
+Byte_Set :: [256]bool
+
 Syntax :: struct {
 	name:        string,
 	title:       string,
@@ -368,6 +555,18 @@ Syntax :: struct {
 	layout:      Layout,
 	spacing:     int, // blank lines around each procedure at file level
 	rules:       [Node_Kind][]Syntax_Part,
+	composite_clashes: bool, // a literal `Point{...}` opens with what a block does (`{`), so an `if x {` header can't hold one unparenthesized
+	skin_names:  map[string]string, // the spelling this syntax gives a primitive type (`double`) -> the type's own name (`f64`)
+	skins:       map[string]string, // and back
+	first:       [Node_Kind]Byte_Set, // the bytes a kind's rule can start with (compute_first_bytes)
+	follow:      [Node_Kind]Byte_Set, // for a postfix kind: what can come after its first slot (`+` for Add)
+	// the same, turned around for the parser: per next byte, the kinds worth trying. `starts` holds
+	// the kinds that begin with a node of their own, `continues` the postfix ones (see is_postfix);
+	// `plain` and `postfix` are all of each, for when there is no byte to go by
+	starts:      [256]bit_set[Node_Kind],
+	continues:   [256]bit_set[Node_Kind],
+	plain:       bit_set[Node_Kind],
+	postfix:     bit_set[Node_Kind],
 	reserved:    map[string]bool, // words used in literals ("def", "end", "local") can't be names
 	symbols:     [dynamic]string, // runs of punctuation used in literals ("<-", "::"), for longest-match
 	arena:       virtual.Arena, // everything above is allocated here
@@ -388,6 +587,7 @@ Diagnostic_Code :: enum u8 {
 	No_Value,
 	Argument_Count,
 	Unknown_Type,
+	Unknown_Directive,
 	Reserved_Name,
 	Type_Error, // `detail` is the whole message, built by the checker in the tree arena
 	Invalid_Syntax, // a syntax file is wrong: `detail` says how
@@ -410,9 +610,38 @@ Diagnostic :: struct {
 	end:            u32,
 	name:           string,
 	detail:         string,
+	label:          string, // what to say under the underlined code: "expected `int`, found a string"
+	help:           string, // a suggestion: "a similar name exists: `fib`"
 	numbers:        [3]i32, // Argument_Count: least, most (-1 = any), given
 	expected:       [8]Expectation,
 	expected_count: u8,
+}
+
+// "`,` or `)`", "an expression": what would have been right here. A long list of everything that can
+// start an expression or a type is just said as that
+expected_list :: proc(diagnostic: Diagnostic, allocator := context.temp_allocator) -> string {
+	expected := diagnostic.expected
+	// what would have finished the code is the point; what could have continued it only if there's nothing else
+	shown := make([dynamic]Expectation, 0, len(expected), allocator)
+	for expectation in expected[:diagnostic.expected_count] do if !expectation.continuation do append(&shown, expectation)
+	if len(shown) == 0 do for expectation in expected[:diagnostic.expected_count] do append(&shown, expectation)
+	has :: proc(shown: [dynamic]Expectation, text: string) -> bool {
+		for expectation in shown do if expectation.text == text do return true
+		return false
+	}
+	if has(shown, "a name") {
+		if has(shown, "-") || has(shown, "!") do return "an expression"
+		if has(shown, "[dynamic]") || has(shown, "^") || has(shown, "*") && len(shown) > 3 do return "a type"
+	}
+	builder := strings.builder_make(allocator)
+	count := len(shown)
+	if count == 0 do strings.write_string(&builder, "something else")
+	for expectation, index in shown {
+		if index > 0 do strings.write_string(&builder, index + 1 == count ? " or " : ", ")
+		if expectation.literal do fmt.sbprintf(&builder, "`%s`", expectation.text)
+		else do strings.write_string(&builder, expectation.text)
+	}
+	return strings.to_string(builder)
 }
 
 diagnostic_message :: proc(diagnostic: Diagnostic, allocator := context.temp_allocator) -> string {
@@ -420,18 +649,7 @@ diagnostic_message :: proc(diagnostic: Diagnostic, allocator := context.temp_all
 	switch diagnostic.code {
 	case .Expected:
 		strings.write_string(&builder, "expected ")
-		// what would have finished the code is the point; what could have continued it only if there's nothing else
-		expected := diagnostic.expected
-		shown := make([dynamic]Expectation, 0, len(expected), allocator)
-		for expectation in expected[:diagnostic.expected_count] do if !expectation.continuation do append(&shown, expectation)
-		if len(shown) == 0 do for expectation in expected[:diagnostic.expected_count] do append(&shown, expectation)
-		count := len(shown)
-		if count == 0 do strings.write_string(&builder, "something else")
-		for expectation, index in shown {
-			if index > 0 do strings.write_string(&builder, index + 1 == count ? " or " : ", ")
-			if expectation.literal do fmt.sbprintf(&builder, "`%s`", expectation.text)
-			else do strings.write_string(&builder, expectation.text)
-		}
+		strings.write_string(&builder, expected_list(diagnostic, allocator))
 		if diagnostic.name != "" do fmt.sbprintf(&builder, ", found `%s`", diagnostic.name)
 		else if diagnostic.detail != "" do fmt.sbprintf(&builder, ", found %s", diagnostic.detail)
 	case .Trailing_Text:
@@ -445,7 +663,7 @@ diagnostic_message :: proc(diagnostic: Diagnostic, allocator := context.temp_all
 	case .Unknown_Member:
 		fmt.sbprintf(&builder, "package `%s` has no `%s`", diagnostic.name, diagnostic.detail)
 	case .Not_A_Package:
-		fmt.sbprintf(&builder, "`%s` is not a package: only packages have members", diagnostic.name)
+		fmt.sbprintf(&builder, "`%s` has no members: only packages, structs and enums have them", diagnostic.name)
 	case .Not_Callable:
 		fmt.sbprintf(&builder, "`%s` is %s, not a procedure", diagnostic.name, diagnostic.detail)
 	case .Not_A_Value:
@@ -462,8 +680,10 @@ diagnostic_message :: proc(diagnostic: Diagnostic, allocator := context.temp_all
 		case:               fmt.sbprintf(&builder, "%d to %d arguments", least, most)
 		}
 		fmt.sbprintf(&builder, ", got %d", given)
+	case .Unknown_Directive:
+		fmt.sbprintf(&builder, "unknown directive `#%s`", diagnostic.name)
 	case .Unknown_Type:
-		fmt.sbprintf(&builder, "unknown type `%s`: the types are int, bool and string", diagnostic.name)
+		fmt.sbprintf(&builder, "unknown type `%s`", diagnostic.name)
 	case .Reserved_Name:
 		fmt.sbprintf(&builder, "`%s` is reserved, pick another name", diagnostic.name)
 	case .Type_Error, .Invalid_Syntax, .Unsupported:
@@ -492,9 +712,12 @@ Printer :: struct {
 	syntax:      ^Syntax,
 	output:      strings.Builder,
 	indentation: int,
+	runs:        ^[dynamic]Run, // when set, where every node lands in the output (see render_tree)
+	parent:      u32, // the run being printed
 }
 
 print_tree :: proc(tree: ^Tree, syntax: ^Syntax, root: Node_Id, allocator := context.allocator) -> string {
+	zone(.Print)
 	printer := Printer {
 		tree   = tree,
 		syntax = syntax,
@@ -538,6 +761,16 @@ has_blank_line :: proc(between: string) -> bool {
 
 print_node :: proc(printer: ^Printer, node_id: Node_Id) {
 	node := printer.tree.nodes[node_id]
+	run := NO_RUN
+	if printer.runs != nil && node_id != 0 {
+		run = u32(len(printer.runs))
+		append(printer.runs, Run{start = u32(strings.builder_len(printer.output)), node = node_id, parent = printer.parent})
+		printer.parent = run
+	}
+	defer if run != NO_RUN {
+		printer.runs[run].end = u32(strings.builder_len(printer.output))
+		printer.parent = printer.runs[run].parent
+	}
 	if node.kind == .Unparsed && len(printer.syntax.rules[.Unparsed]) == 0 {
 		strings.write_string(&printer.output, atom_text(printer.tree, node.atom)) // broken text stays as typed
 		return
@@ -558,8 +791,10 @@ print_parts :: proc(printer: ^Printer, node: Node, parts: []Syntax_Part) {
 		switch part.kind {
 		case .Literal:
 			strings.write_string(&printer.output, part.text)
-		case .Name, .Number:
-			strings.write_string(&printer.output, text)
+		case .Name, .Number, .Float:
+			spelling := text
+			if part.kind == .Name && (node.kind == .Type || node.kind == .Identifier) do spelling = printer.syntax.skins[text] or_else text
+			strings.write_string(&printer.output, spelling)
 		case .Quoted:
 			strings.write_byte(&printer.output, '"')
 			strings.write_string(&printer.output, text)
@@ -585,11 +820,15 @@ print_parts :: proc(printer: ^Printer, node: Node, parts: []Syntax_Part) {
 						for _ in 0 ..< blank do strings.write_byte(&printer.output, '\n')
 					}
 					print_newline(printer)
+				} else if part.wrap && item_index > 0 {
+					strings.write_string(&printer.output, part.text)
+					print_newline(printer)
 				} else if part.before || item_index > 0 {
 					strings.write_string(&printer.output, part.text)
 				}
 				print_child(printer, part, item)
 			}
+			if part.wrap && len(items) > 0 do strings.write_string(&printer.output, part.text)
 		case .Newline:
 			print_newline(printer)
 		case .Indent:
@@ -613,6 +852,7 @@ Parser :: struct {
 	source:         string,
 	position:       int,
 	bracket_depth:  int, // > 0 inside delimited lists like `(a, b)`: newlines count as spaces
+	no_composite:   bool, // inside the header of an `if`, `for` or `switch`: `x {` starts the body, not a literal
 	indent_column:  int, // column of the enclosing statement list
 	scratch:        [dynamic]Node_Id, // list items being collected, in scratch memory
 	temporary:      runtime.Allocator, // scratch, for the rest of the parse's temporaries
@@ -622,6 +862,17 @@ Parser :: struct {
 	expected:       [8]Expectation,
 	expected_count: u8,
 	continue_at:    int, // where an expression could go on with an operator, a call or a member
+	// skip the kinds whose rule can't start with the next byte. It also skips what those would have
+	// reported as expected, so a parse that has diagnostics is run again without it
+	filter:         bool,
+	attempts:       int, // rules tried, for Parse_Stats
+	// Rules that failed where they started, under the same context. After a mistake deep inside
+	// nested blocks every enclosing rule gives up and its parent tries another kind on the same text,
+	// which fails the same way: without this the work doubles with each level of nesting. Only
+	// failures are kept (a success points at nodes that `restore` may drop), and a repeated failure
+	// would report what the first one did, so nothing changes in the diagnostics
+	failed:         map[Memo_Key]u32, // into `failures`
+	failures:       [dynamic]Failure,
 	diagnostics:    [dynamic]Diagnostic,
 }
 
@@ -631,6 +882,7 @@ Parser_State :: struct {
 
 // atoms are not rolled back: interning is idempotent, a discarded name just stays in the table
 save :: proc(parser: ^Parser) -> Parser_State {
+	zone(.Save_Restore)
 	return {
 		parser.position,
 		len(parser.tree.nodes),
@@ -642,6 +894,7 @@ save :: proc(parser: ^Parser) -> Parser_State {
 }
 
 restore :: proc(parser: ^Parser, state: Parser_State) {
+	zone(.Save_Restore)
 	parser.position = state.position
 	resize(&parser.tree.nodes, state.nodes)
 	resize(&parser.tree.extra, state.extra)
@@ -657,32 +910,54 @@ fail :: proc(parser: ^Parser, what: string, literal := false) {
 	for content_end > 0 && strings.index_byte(" \t\r\n", parser.source[content_end - 1]) >= 0 do content_end -= 1
 	if strings.index_byte(parser.source[content_end:position], '\n') >= 0 do position = content_end
 
+	text := literal ? strings.trim_space(what) : what
+	expect(parser, position, {text, literal, parser.position == parser.continue_at})
+}
+
+// the furthest place a rule got, and what would have been accepted there: the reason it failed
+Failure :: struct {
+	position:     int,
+	expected:     [8]Expectation,
+	expected_count: u8,
+}
+
+// `expectation` could have been written at `position`; only the furthest position is kept
+expect :: proc(parser: ^Parser, position: int, expectation: Expectation) {
 	if position < parser.fail_position do return
 	if position > parser.fail_position {
 		parser.fail_position = position
 		parser.expected_count = 0
 	}
-	text := literal ? strings.trim_space(what) : what
-	if text == "" do return
-	continuation := parser.position == parser.continue_at
-	for &expectation in parser.expected[:parser.expected_count] {
-		if expectation.text == text && expectation.literal == literal {
-			expectation.continuation &&= continuation
+	if expectation.text == "" do return
+	for &known in parser.expected[:parser.expected_count] {
+		if known.text == expectation.text && known.literal == expectation.literal {
+			known.continuation &&= expectation.continuation
 			return
 		}
 	}
 	if int(parser.expected_count) < len(parser.expected) {
-		parser.expected[parser.expected_count] = {text, literal, continuation}
+		parser.expected[parser.expected_count] = expectation
 		parser.expected_count += 1
 		return
 	}
 	// full: a real expectation pushes out one that would only have continued
-	if !continuation {
-		for &expectation in parser.expected do if expectation.continuation {
-			expectation = {text, literal, false}
+	if !expectation.continuation {
+		for &known in parser.expected do if known.continuation {
+			known = expectation
 			return
 		}
 	}
+}
+
+// what a rule that was skipped, or that ran apart from the others, adds to the failure so far
+merge_failure :: proc(parser: ^Parser, failure: Failure) {
+	failure := failure // to slice its array
+	if failure.position < parser.fail_position do return
+	if failure.position > parser.fail_position {
+		parser.fail_position = failure.position
+		parser.expected_count = 0
+	}
+	for expectation in failure.expected[:failure.expected_count] do expect(parser, failure.position, expectation)
 }
 
 // what the source has at `position`, for "expected X, found Y"
@@ -718,7 +993,8 @@ is_postfix :: proc(kind: Node_Kind, rule: []Syntax_Part) -> bool {
 	return len(rule) > 0 && rule[0].kind == .Slot && kind in rule[0].allow
 }
 
-parse_list :: proc(parser: ^Parser, part: Syntax_Part) -> (list: u32, ok: bool) {
+parse_list :: proc(parser: ^Parser, part: ^Syntax_Part) -> (list: u32, ok: bool) {
+	zone(.Parse_List)
 	scratch_start := len(parser.scratch)
 
 	if part.text == "\n" {
@@ -765,7 +1041,8 @@ parse_list :: proc(parser: ^Parser, part: Syntax_Part) -> (list: u32, ok: bool) 
 	} else {
 		// `(a,\n b)` can span lines; a list separated only by spaces (`f a b`) ends at the line
 		delimited := strings.trim_space(part.text) != ""
-		if delimited do parser.bracket_depth += 1
+		saved_no_composite := parser.no_composite
+		if delimited do parser.bracket_depth, parser.no_composite = parser.bracket_depth + 1, false
 		for {
 			state := save(parser)
 			if (part.before || len(parser.scratch) > scratch_start) && !match_literal(parser, part.text) do break
@@ -773,7 +1050,8 @@ parse_list :: proc(parser: ^Parser, part: Syntax_Part) -> (list: u32, ok: bool) 
 			if !item_ok {restore(parser, state); break}
 			append(&parser.scratch, item)
 		}
-		if delimited do parser.bracket_depth -= 1
+		if part.wrap && len(parser.scratch) > scratch_start do match_literal(parser, part.text) // a comma after the last one
+		if delimited do parser.bracket_depth, parser.no_composite = parser.bracket_depth - 1, saved_no_composite
 	}
 
 	count := len(parser.scratch) - scratch_start
@@ -799,7 +1077,50 @@ recover_line :: proc(parser: ^Parser, start: int) -> Node_Id {
 	)
 }
 
+// What a rule's outcome depends on besides the text from its start: its kind, and the context it's in,
+// in two words so that hashing it is cheap. Limits: 4 GB of source, 255 levels of brackets
+Memo_Key :: [2]u64
+
+memo_key :: proc(parser: ^Parser, kind: Node_Kind) -> Memo_Key {
+	bracket_depth := u64(min(parser.bracket_depth, 255))
+	return {
+		u64(parser.position) | u64(kind) << 32 | bracket_depth << 40 | u64(parser.no_composite) << 48,
+		u64(parser.indent_column + 1) | u64(parser.continue_at + 1) << 32, // only changes what's reported, but that is kept too
+	}
+}
+
+// A rule is run apart from what failed before it, so its own failure is known: the furthest place it
+// got and what it would have accepted there. That is merged into the parser's and, when the rule
+// fails after real work, kept: the same rule at the same place in the same context fails the same way.
 parse_rule :: proc(parser: ^Parser, kind: Node_Kind, first_child: Node_Id) -> (Node_Id, bool) {
+	// a rule that continues a left operand (`first_child`) depends on that node too: not kept
+	if first_child != 0 || parser.tree.no_memo do return parse_rule_from_start(parser, kind, first_child)
+	zone(.Parse_Rule)
+	key := memo_key(parser, kind)
+	if index, known := parser.failed[key]; known {
+		merge_failure(parser, parser.failures[index])
+		return 0, false
+	}
+	outer := Failure{parser.fail_position, parser.expected, parser.expected_count}
+	parser.fail_position, parser.expected_count = 0, 0
+	attempts := parser.attempts
+	node, ok := parse_rule_from_start(parser, kind, 0)
+	own := Failure{parser.fail_position, parser.expected, parser.expected_count}
+	// a rule that fails at once costs less to run again than to look up
+	if !ok && parser.attempts - attempts > MEMO_WORTH {
+		parser.failed[key] = u32(len(parser.failures))
+		append(&parser.failures, own)
+	}
+	parser.fail_position, parser.expected, parser.expected_count = outer.position, outer.expected, outer.expected_count
+	merge_failure(parser, own)
+	return node, ok
+}
+
+MEMO_WORTH :: 1 // attempts a failed rule must have made inside it to be worth keeping
+
+parse_rule_from_start :: proc(parser: ^Parser, kind: Node_Kind, first_child: Node_Id) -> (Node_Id, bool) {
+	zone(.Rule_Body)
+	parser.attempts += 1
 	skip_space(parser)
 	node := Node {
 		kind  = kind,
@@ -823,19 +1144,20 @@ parse_rule :: proc(parser: ^Parser, kind: Node_Kind, first_child: Node_Id) -> (N
 
 parse_parts :: proc(parser: ^Parser, node: ^Node, parts: []Syntax_Part) -> bool {
 	for index := 0; index < len(parts); index += 1 {
-		part := parts[index]
+		part := &parts[index] // not a copy: a part is large, and this runs for every part of every attempt
 		ok := true
 		switch part.kind {
 		case .Literal:
 			ok = match_literal(parser, part.text, node.kind)
-		case .Name, .Quoted, .Escaped, .Number:
+		case .Name, .Quoted, .Escaped, .Number, .Float:
 			skip_space(parser)
 			token_start := parser.position
 			#partial switch part.kind {
-			case .Name:    node.atom, ok = read_name(parser)
+			case .Name:    node.atom, ok = read_name(parser, node.kind)
 			case .Quoted:  node.atom, ok = read_quoted(parser)
 			case .Escaped: node.atom, ok = read_escaped(parser)
 			case .Number:  node.atom, ok = read_number(parser)
+			case .Float:   node.atom, ok = read_float(parser)
 			}
 			if ok {
 				kind, declaration := atom_token(node.kind, part.kind)
@@ -843,12 +1165,15 @@ parse_parts :: proc(parser: ^Parser, node: ^Node, parts: []Syntax_Part) -> bool 
 			}
 		case .Slot:
 			child: Node_Id
+			saved_no_composite := parser.no_composite
+			if node.kind in CLAUSE && part.allow & EXPRESSION != {} && parser.syntax.composite_clashes do parser.no_composite = true
 			child, ok = parse_kinds(parser, part.allow, part.bare)
+			parser.no_composite = saved_no_composite
 			node.slots[part.slot] = u32(child)
 		case .SlotList:
 			node.slots[part.slot], ok = parse_list(parser, part)
 		case .Newline:
-			ok = match_newline(parser)
+			ok = match_newline(parser) || part.soft
 		case .Indent, .Dedent:
 		case .Optional:
 			// with the group and then the rest, or else without it: `[result ' ' else 'void ']` reads
@@ -877,6 +1202,7 @@ is_word :: proc(character: u8) -> bool {
 }
 
 skip_space :: proc(parser: ^Parser) {
+	zone(.Skip_Space)
 	for parser.position < len(parser.source) {
 		character := parser.source[parser.position]
 		if character == ' ' ||
@@ -906,6 +1232,7 @@ skip_blank :: proc(parser: ^Parser) {
 
 // `owner` is the kind of node the literal belongs to: an operator's symbols are highlighted, other punctuation isn't
 match_literal :: proc(parser: ^Parser, text: string, owner := Node_Kind.None) -> bool {
+	zone(.Match_Literal)
 	start := parser.position
 	skip_space(parser)
 	token_start := parser.position
@@ -991,11 +1318,15 @@ column :: proc(parser: ^Parser) -> int {
 	return parser.position - line_start
 }
 
-read_name :: proc(parser: ^Parser) -> (Atom, bool) {
+read_name :: proc(parser: ^Parser, owner := Node_Kind.None) -> (Atom, bool) {
 	skip_space(parser)
 	start := parser.position
 	for parser.position < len(parser.source) && is_word(parser.source[parser.position]) do parser.position += 1
 	name := parser.source[start:parser.position]
+	// a type's own spelling in this syntax (`double`) is the primitive's name in the tree (`f64`)
+	if owner == .Type || owner == .Identifier {
+		if canonical, skinned := parser.syntax.skin_names[name]; skinned do return intern(&parser.tree.atoms, canonical), true
+	}
 	if name == "" || (name[0] >= '0' && name[0] <= '9') || name in parser.syntax.reserved {
 		parser.position = start
 		fail(parser, "a name")
@@ -1015,6 +1346,23 @@ read_number :: proc(parser: ^Parser) -> (Atom, bool) {
 		return 0, false
 	}
 	return intern(&parser.tree.atoms, parser.source[start:parser.position]), true
+}
+
+// `1.5`: a dot needs digits on both sides, so `0..<n` still starts with the integer 0
+read_float :: proc(parser: ^Parser) -> (Atom, bool) {
+	skip_space(parser)
+	start := parser.position
+	source := parser.source
+	is_digit :: proc(source: string, position: int) -> bool {return position < len(source) && source[position] >= '0' && source[position] <= '9'}
+	for is_digit(source, parser.position) do parser.position += 1
+	if parser.position > start && is_digit(source, parser.position + 1) && source[parser.position] == '.' {
+		parser.position += 1
+		for is_digit(source, parser.position) do parser.position += 1
+		if parser.position >= len(source) || !is_word(source[parser.position]) do return intern(&parser.tree.atoms, source[start:parser.position]), true
+	}
+	parser.position = start
+	fail(parser, "a number")
+	return 0, false
 }
 
 read_quoted :: proc(parser: ^Parser) -> (atom: Atom, ok: bool) {
@@ -1056,13 +1404,27 @@ scan_quoted :: proc(parser: ^Parser) -> (string, bool) {
 	return parser.source[start + 1:parser.position - 1], true
 }
 
+// the next byte after spaces and comments, without moving
+peek_byte :: proc(parser: ^Parser) -> (next: u8, at_end: bool) {
+	zone(.Peek_Byte)
+	position, tokens := parser.position, len(parser.tree.tokens)
+	skip_space(parser)
+	at_end = parser.position >= len(parser.source)
+	if !at_end do next = parser.source[parser.position]
+	parser.position = position
+	resize(&parser.tree.tokens, tokens)
+	return
+}
+
 // one node of any kind in `bare`, or of any kind in `allow` inside the syntax's group
 parse_kinds :: proc(parser: ^Parser, allow, bare: bit_set[Node_Kind]) -> (Node_Id, bool) {
+	zone(.Parse_Kinds)
 	result: Node_Id
 	found, grouped := false, false
-	for kind in bare {
-		rule := parser.syntax.rules[kind]
-		if len(rule) == 0 || is_postfix(kind, rule) do continue
+	next, at_end := peek_byte(parser)
+	candidates := bare & (parser.filter && !at_end ? parser.syntax.starts[next] : parser.syntax.plain)
+	if parser.no_composite do candidates -= {.CompositeLiteral}
+	for kind in candidates {
 		state := save(parser)
 		if node_id, ok := parse_rule(parser, kind, 0); ok {
 			result, found = node_id, true
@@ -1073,7 +1435,10 @@ parse_kinds :: proc(parser: ^Parser, allow, bare: bit_set[Node_Kind]) -> (Node_I
 	if !found && parser.syntax.group_open != "" {
 		state := save(parser)
 		if match_literal(parser, parser.syntax.group_open) {
+			saved_no_composite := parser.no_composite
+			parser.no_composite = false
 			inner, ok := parse_kinds(parser, allow, allow)
+			parser.no_composite = saved_no_composite
 			if ok && match_literal(parser, parser.syntax.group_close) {
 				result, found, grouped = inner, true, true
 			}
@@ -1084,9 +1449,9 @@ parse_kinds :: proc(parser: ^Parser, allow, bare: bit_set[Node_Kind]) -> (Node_I
 
 	for again := true; again; {
 		again = false
-		for kind in bare {
+		next, at_end = peek_byte(parser)
+		for kind in bare & (parser.filter && !at_end ? parser.syntax.continues[next] : parser.syntax.postfix) {
 			rule := parser.syntax.rules[kind]
-			if !is_postfix(kind, rule) do continue
 			// `f x` is not a callee in Haskell, but `(f x)` is
 			base_kind := parser.tree.nodes[result].kind
 			if base_kind not_in (grouped ? rule[0].allow : rule[0].bare) do continue
@@ -1120,10 +1485,15 @@ parse :: proc(tree: ^Tree, syntax: ^Syntax, source: string) -> (Node_Id, [dynami
 		source        = source,
 		indent_column = -1,
 		continue_at   = -1,
+		filter        = true,
 		scratch       = make([dynamic]Node_Id, 0, 64, scratch.allocator),
+		failed        = make(map[Memo_Key]u32, scratch.allocator),
+		failures      = make([dynamic]Failure, scratch.allocator),
 		temporary     = scratch.allocator,
 		diagnostics   = make([dynamic]Diagnostic, tree_allocator(tree)),
 	}
+	tree.stats = {}
+	before := save(&parser)
 	// growing an array in an arena copies it, so make room for the whole parse up front:
 	// roughly one node per 4 bytes of source, one list entry per 8
 	reserve_soa(&tree.nodes, len(tree.nodes) + len(source) / 4 + 16)
@@ -1131,6 +1501,18 @@ parse :: proc(tree: ^Tree, syntax: ^Syntax, source: string) -> (Node_Id, [dynami
 
 	skip_blank(&parser)
 	root, ok := parse_rule(&parser, .File, 0)
+	skip_blank(&parser)
+	if len(parser.diagnostics) > 0 || !ok || parser.position < len(source) {
+		restore(&parser, before)
+		tree.stats.reran, tree.stats.rerun_attempts = true, -parser.attempts // minus the first pass, added back below
+		parser.filter, parser.fail_position, parser.expected_count, parser.continue_at = false, 0, 0, -1
+		clear(&parser.failed)
+		clear(&parser.failures) // what failed with the filter on may not fail without it
+		skip_blank(&parser)
+		root, ok = parse_rule(&parser, .File, 0)
+	}
+	tree.stats.rule_attempts = parser.attempts
+	if tree.stats.reran do tree.stats.rerun_attempts += parser.attempts
 	// a line that failed inside already says why
 	if !ok && len(parser.diagnostics) == 0 do append(&parser.diagnostics, expected_diagnostic(&parser))
 
