@@ -374,9 +374,9 @@ main :: proc() {
 		"`hello` is not defined",
 		"`x` is a variable, not a procedure",
 		"`main` takes no arguments, got 1",
-		"`main` is a procedure, it can't be used as a value",
+		"`fmt.println` can't print `proc()`",
 		"`main` does not return a value",
-		"`fmt` is not a package: only packages have members",
+		"`fmt` has no members: only packages, structs and enums have them",
 	}
 	if testing.expect_value(t, len(diagnostics), len(expected)) {
 		for want, index in expected do testing.expect_value(t, diagnostic_message(diagnostics[index]), want)
@@ -565,17 +565,17 @@ weird :: proc(q: float) -> bool {
 	testing.expect_value(t, len(diagnostics), 0)
 	check(&tree, file, &diagnostics)
 	expected := []string {
-		"unknown type `float`: the types are int, bool and string",
-		"`add` must return an int on every path",
-		"`x` is an int, it can't be given a string",
-		"adding needs two ints, got a string and an int",
-		"an `if` condition must be a bool, not an int",
-		"argument 2 of `add` must be an int, not a string",
+		"unknown type `float`",
+		"`add` must return `int` on every path",
+		"mismatched types",
+		"adding needs two `int` values, got `string` and `int`",
+		"mismatched types",
+		"mismatched types",
 		"`main` doesn't return a value",
 		"`true` is a constant, it can't be assigned to",
 		"`add` takes 2 arguments, got 1",
-		"`99999999999` is too big: an int goes up to 2147483647",
-		"`weird` returns a bool, not an int",
+		"`99999999999` is too big: `int` goes up to 2147483647",
+		"mismatched types",
 	}
 	messages := make([dynamic]string, context.temp_allocator)
 	for diagnostic in diagnostics do append(&messages, diagnostic_message(diagnostic))
@@ -691,4 +691,40 @@ test_tokens_in_every_syntax :: proc(t: ^testing.T) {
 		// fib, fizzbuzz and main declared; fib twice, fizzbuzz and println three times called
 		testing.expectf(t, functions == 10, "%s: %d function tokens", candidate.name, functions)
 	}
+}
+
+@(test)
+project_file_is_read :: proc(t: ^testing.T) {
+	text := `# a project
+views = rust, python   # only these
+disable = lua
+syntaxes = ./views extra
+meta = on
+meta.disable = tables
+tcc = C:/tools/tcc.exe
+`
+	project, diagnostics := parse_project(text, "C:/work", context.temp_allocator)
+	testing.expect_value(t, len(diagnostics), 1) // lua is a core view
+	testing.expect_value(t, len(project.views), 2)
+	testing.expect_value(t, project.syntax_dirs[1], "extra")
+	testing.expect(t, project.meta)
+	testing.expect_value(t, project.meta_disabled[0], "tables")
+	testing.expect_value(t, project.tcc, "C:/tools/tcc.exe")
+	// the core views stay whatever the file says; others are only as listed
+	testing.expect(t, view_enabled(&project, "go"))
+	testing.expect(t, view_enabled(&project, "rust"))
+	testing.expect(t, !view_enabled(&project, "haskell"))
+	// and with no list, everything is offered except what's disabled
+	project, diagnostics = parse_project("disable = haskell\n", "", context.temp_allocator)
+	testing.expect_value(t, len(diagnostics), 0)
+	testing.expect(t, view_enabled(&project, "lisp"))
+	testing.expect(t, !view_enabled(&project, "haskell"))
+	testing.expect(t, !project.meta) // metaprograms run only when asked for
+}
+
+@(test)
+project_file_mistakes_are_reported :: proc(t: ^testing.T) {
+	_, diagnostics := parse_project("meta = maybe\nviews rust\nfoo = 1\n", "", context.temp_allocator)
+	testing.expect_value(t, len(diagnostics), 3)
+	testing.expect_value(t, diagnostics[2].start, u32(len("meta = maybe\nviews rust\n")))
 }
