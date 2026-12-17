@@ -49,7 +49,7 @@
 						return { name, title, extension };
 					});
 			},
-			// `from` and `to` are view names; `to` can also be "c" for the C89 the program compiles to
+			// `from` and `to` are view names; `to` can also be "c89" for the C89 the program compiles to
 			convert(source, from, to) {
 				const [a, al] = put(source);
 				const [b, bl] = put(from);

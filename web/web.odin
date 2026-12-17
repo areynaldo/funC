@@ -66,7 +66,7 @@ list_syntaxes :: proc "c" () -> int {
 	return len(result)
 }
 
-// Read `source` in the view `from` and write it in the view `to`, or as C when `to` is "c". Returns 0 when
+// Read `source` in the view `from` and write it in the view `to`, or as C89 when `to` is "c89" (the C view is "c"). Returns 0 when
 // the source was fine, the number of problems otherwise (the answer is still there if there is a tree)
 @(export)
 convert :: proc "c" (source_pointer: [^]u8, source_length: int, from_pointer: [^]u8, from_length: int, to_pointer: [^]u8, to_length: int) -> int {
@@ -81,7 +81,7 @@ convert :: proc "c" (source_pointer: [^]u8, source_length: int, from_pointer: [^
 	lang.tree_reset(&tree)
 	root, diagnostics := lang.parse(&tree, reader, strings.clone(source, lang.tree_allocator(&tree)))
 	problems := make([dynamic]string, context.temp_allocator)
-	if to == "c" {
+	if to == "c89" {
 		project: lang.Project
 		root = lang.resolve_packages(&tree, root, &project, &diagnostics)
 		if len(diagnostics) == 0 do root = lang.expand_macros(&tree, root, &diagnostics)
