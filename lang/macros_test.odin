@@ -1,3 +1,4 @@
+#+build !js
 package lang
 
 import "core:strings"
@@ -10,7 +11,9 @@ expanded :: proc(t: ^testing.T, source: string) -> (text: string, messages: []st
 	// the tree has to outlive this procedure for the strings: leak it on purpose into temp memory
 	// by printing and copying before it goes
 	defer tree_destroy(&tree)
-	root, parse_errors := parse(&tree, syntax("odin"), strings.clone(source, tree_allocator(&tree)))
+	// a backtick can't be written in a raw string: `~` stands for it in these sources
+	replaced, _ := strings.replace_all(source, "~", "`", context.temp_allocator)
+	root, parse_errors := parse(&tree, syntax("odin"), strings.clone(replaced, tree_allocator(&tree)))
 	testing.expect_value(t, len(parse_errors), 0)
 	diagnostics: [dynamic]Diagnostic
 	defer delete(diagnostics)
@@ -121,4 +124,86 @@ file_without_macros_is_not_copied :: proc(t: ^testing.T) {
 	diagnostics: [dynamic]Diagnostic
 	defer delete(diagnostics)
 	testing.expect_value(t, expand_macros(&tree, root, &diagnostics), root)
+}
+
+@(test)
+macro_sees_the_scope_it_is_defined_in :: proc(t: ^testing.T) {
+	_, messages := expanded(t, `package main
+
+limit :: 10
+
+#macro too_big :: proc(x: expr) -> expr {
+    return x > limit
+}
+
+#macro wrong :: proc(x: expr) -> expr {
+    return x > bound
+}
+
+main :: proc() {
+    bound := 3
+    a := too_big(bound)
+}`)
+	// `limit` is the file's own; `bound` is the caller's, and a macro has to say so
+	testing.expect_value(t, len(messages), 1)
+	if len(messages) == 1 do testing.expect(t, strings.contains(messages[0], "`wrong` uses `bound`") && strings.contains(messages[0], "write `bound"), messages[0])
+}
+
+@(test)
+backtick_names_the_callers_variable :: proc(t: ^testing.T) {
+	text, messages := expanded(t, `package main
+
+#macro bump :: proc(by: expr) {
+    ~counter = ~counter + by
+}
+
+#macro show_with :: proc(label: expr) {
+    counter := 99
+    ~total = ~total + counter + label
+}
+
+main :: proc() {
+    counter := 1
+    total := 0
+    bump(5)
+    show_with(2)
+}`)
+	testing.expect_value(t, len(messages), 0)
+	testing.expect(t, strings.contains(text, "counter = counter + 5"), text)
+	// the macro's own `counter` is renamed, so it doesn't meet the caller's
+	testing.expect(t, strings.contains(text, "counter__2 := 99"), text)
+	testing.expect(t, strings.contains(text, "total = total + counter__2 + 2"), text)
+}
+
+@(test)
+a_variable_of_the_caller_cannot_hide_what_a_macro_uses :: proc(t: ^testing.T) {
+	_, messages := expanded(t, `package main
+
+double :: proc(x: int) -> int {
+    return x * 2
+}
+
+#macro twice_double :: proc(x: expr) -> expr {
+    return double(double(x))
+}
+
+main :: proc() {
+    a := twice_double(1)
+    double := 5
+    b := twice_double(2)
+}`)
+	testing.expect_value(t, len(messages), 1)
+	if len(messages) == 1 do testing.expect(t, strings.contains(messages[0], "would hide it"), messages[0])
+}
+
+@(test)
+backtick_outside_a_macro_is_an_error :: proc(t: ^testing.T) {
+	_, messages := expanded(t, `package main
+
+main :: proc() {
+    a := 1
+    b := ~a
+}`)
+	testing.expect_value(t, len(messages), 1)
+	if len(messages) == 1 do testing.expect(t, strings.contains(messages[0], "only a #macro has"), messages[0])
 }

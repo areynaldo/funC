@@ -103,6 +103,9 @@ expression_type :: proc(checker: ^Checker, expression: Node_Id, hint: Type) -> T
 		return underlying_kind(tree, hint) == .CString ? TYPE_CSTRING : TYPE_STRING
 	case .Identifier:
 		return identifier_type(checker, expression, hint)
+	case .CallerName:
+		type_error(checker, expression, "`%s is a name from the caller's scope, which only a #macro has", atom_text(tree, node.atom))
+		return TYPE_INVALID
 	case .Selector:
 		return selector_type(checker, expression)
 	case .FunctionCall:

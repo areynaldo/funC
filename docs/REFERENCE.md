@@ -33,7 +33,7 @@ error[F0003]: `fib2` is not defined
    |
    = help: a similar name exists: `fib`
 ```
-- **User-defined syntaxes.** A short `.syntax` file per notation, with one rule per node kind ([c.syntax](../syntaxes/c.syntax) documents the format). Each can spell the primitive types its own way (`type.f64 = double` in C, `float64` in Go, `Double` in Haskell); the tree keeps `f64`. There are nine built in: the tree form, Odin, Lua, Python, Go, Rust, C, Haskell and Lisp.
+- **User-defined syntaxes.** A short `.syntax` file per notation, with one rule per node kind ([c.syntax](../syntaxes/c.syntax) documents the format). Each can spell the primitive types its own way (`type.f64 = double` in C, `float64` in Go, `Double` in Haskell); the tree keeps `f64`. There are ten built in: the tree form, Odin, Lua, Python, GDScript, Go, Rust, C, Haskell and Lisp.
 - **Conversion loses nothing.** The loader checks that every rule uses each field exactly once. Precedence lives in the core, so each syntax gets its parentheses right without spelling them out. Typed blank lines are kept, and lines that don't parse are stored as typed instead of being dropped.
 - **A typed language shaped like Odin.** See [Language](#language). A checker reports errors in words that read the same in any syntax, such as `adding needs two ints, got an int and a bool`.
 - **C89 backend.** The generated C builds with `-std=c89 -pedantic -Wall -Wextra -Werror`, and everything above has a plain C89 spelling (arrays, slices, unions and generics included).

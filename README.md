@@ -2,6 +2,8 @@
 
 **One program. Any syntax.**
 
+*funC is pronounced "fun-C", "fancy" or "funk". Pick one.*
+
 funC stores your program as a tree, not as text. You read and write it in the syntax you like. Someone else uses a different one. The program stays the same.
 
 ```text
@@ -19,7 +21,7 @@ Edit one view. The other views change with it. Nothing is lost.
 
 ## Why use it
 
-- **Pick your syntax.** Nine views are built in: Odin, Rust, Go, Python, Lua, C, Haskell, Lisp and the tree form. A view is a short `.syntax` file. Write your own.
+- **Pick your syntax.** Ten views are built in: Odin, Rust, Go, Python, GDScript, Lua, C, Haskell, Lisp and the tree form. A view is a short `.syntax` file. Write your own.
 - **Clear errors.** Each error shows the line, marks the mistake, and suggests a fix. The words are the same in every view.
 - **Macros in the same language.** A `#macro` is a normal procedure. No second language to learn. Variables inside a macro never clash with yours.
 - **Build-time programs.** A `#meta` procedure runs at build time and writes declarations. Generated code carries a `#generated` tag. It stays visible.
@@ -33,7 +35,7 @@ Edit one view. The other views change with it. Nothing is lost.
 funC check examples/fib.func              check a program
 funC print examples/fib.func rust         show it in another view
 funC c89 examples/fib.func out.c          compile it to C
-funC run examples/flappy/flappy.fodin     build and run (needs raylib)
+funC run examples/flappy/flappy.func      build and run (needs raylib)
 funC expand app.fodin                     show macros and generated code
 ```
 

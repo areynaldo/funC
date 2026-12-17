@@ -5,7 +5,6 @@ package lang
 import "base:runtime"
 import "core:fmt"
 import "core:mem/virtual"
-import "core:os"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
@@ -64,6 +63,7 @@ load_syntax :: proc(syntax: ^Syntax, text: string, allocator := context.temp_all
 	syntax.reserved = make(map[string]bool, loader.arena)
 	syntax.skin_names = make(map[string]string, loader.arena)
 	syntax.skins = make(map[string]string, loader.arena)
+	syntax.directives = make([dynamic]Directive_Rule, loader.arena)
 	syntax.spacing = 1
 
 	defined: bit_set[Node_Kind]
@@ -225,6 +225,9 @@ compute_first_bytes :: proc(syntax: ^Syntax) {
 		for kind in Node_Kind {
 			set: Byte_Set
 			if first_of(syntax, syntax.rules[kind], &set) do any_byte(&set)
+			if kind == .Directive do for override in syntax.directives {
+				if first_of(syntax, override.parts, &set) do any_byte(&set)
+			}
 			if len(syntax.rules[kind]) == 0 do continue
 			if set != syntax.first[kind] do syntax.first[kind], changed = set, true
 		}
@@ -282,7 +285,7 @@ compile_syntax :: proc(syntax: ^Syntax) {
 	syntax.symbols = make([dynamic]string, virtual.arena_allocator(&syntax.arena))
 	reserve(syntax, syntax.group_open)
 	reserve(syntax, syntax.group_close)
-	for rule in syntax.rules {
+	reserve_rule :: proc(syntax: ^Syntax, rule: []Syntax_Part) {
 		for part in rule {
 			#partial switch part.kind {
 			case .Literal, .Optional: reserve(syntax, part.text)
@@ -290,6 +293,8 @@ compile_syntax :: proc(syntax: ^Syntax) {
 			}
 		}
 	}
+	for rule in syntax.rules do reserve_rule(syntax, rule)
+	for override in syntax.directives do reserve_rule(syntax, override.parts)
 }
 
 load_line :: proc(loader: ^Syntax_Loader, line_start, line_end: int, defined: ^bit_set[Node_Kind]) {
@@ -318,6 +323,29 @@ load_line :: proc(loader: ^Syntax_Loader, line_start, line_end: int, defined: ^b
 	}
 
 	syntax := loader.syntax
+	// `directive.macro = '@macro' [newline target]`: how this syntax writes one directive
+	if strings.has_prefix(key, "directive.") {
+		name := key[len("directive."):]
+		if find_directive(name) == nil || !all_words(name) {
+			names := make([dynamic]string, 0, len(DIRECTIVES), loader.temporary)
+			for info in DIRECTIVES do append(&names, info.name)
+			loader_error(loader, key_start, key_start + len(key), "no directive `%s`; the directives are %s", name, strings.join(names[:], ", ", loader.temporary))
+			return
+		}
+		for existing in syntax.directives do if existing.name == name {
+			loader_error(loader, key_start, key_start + len(key), "second rule for `%s`", key)
+			return
+		}
+		tokens, ok := tokenize_rule(loader, value_start, line_start + len(line))
+		if !ok do return
+		parts := load_rule(loader, .Directive, tokens, key_start, key_start + len(key), name)
+		if len(parts) == 0 || parts[0].kind != .Literal {
+			loader_error(loader, key_start, key_start + len(key), "a rule for one directive starts with the text that says which: `directive.%s = '@%s' ...`", name, name)
+			return
+		}
+		append(&syntax.directives, Directive_Rule{strings.clone(name, loader.arena), parts})
+		return
+	}
 	switch key {
 	case "name":
 		syntax.name = value
@@ -431,7 +459,8 @@ tokenize_rule :: proc(loader: ^Syntax_Loader, start, end: int) -> (tokens: [dyna
 	return tokens, true
 }
 
-load_rule :: proc(loader: ^Syntax_Loader, kind: Node_Kind, tokens: [dynamic]Rule_Token, key_start, key_end: int) -> []Syntax_Part {
+// `implied` is the name of a directive whose rule spells it out, so the rule doesn't use the `name` field
+load_rule :: proc(loader: ^Syntax_Loader, kind: Node_Kind, tokens: [dynamic]Rule_Token, key_start, key_end: int, implied := "") -> []Syntax_Part {
 	parts := make([dynamic]Syntax_Part, loader.arena)
 	fields := FIELDS[kind]
 	uses: [4]int
@@ -586,6 +615,12 @@ load_rule :: proc(loader: ^Syntax_Loader, kind: Node_Kind, tokens: [dynamic]Rule
 	}
 
 	for field, field_index in fields {
+		if implied != "" && field.name == "name" {
+			if uses[field_index] > 0 do loader_error(loader, key_start, key_end, "the rule for `%s` writes its name itself: leave out `name`", implied)
+			continue
+		}
+		// a directive that takes no arguments (#macro, #meta) needs no place for them
+		if implied != "" && field.name == "arguments" && find_directive(implied).most == 0 && uses[field_index] == 0 do continue
 		switch {
 		case uses[field_index] == 0:
 			loader_error(loader, key_start, key_end, "the `%s` rule doesn't use `%s`: every field must appear once, or it would be lost", KIND_NAMES[kind], field.name)
@@ -605,7 +640,7 @@ syntaxes: [dynamic]^Syntax
 @(init)
 load_builtin_syntaxes :: proc "contextless" () {
 	context = runtime.default_context()
-	syntaxes = make([dynamic]^Syntax, runtime.heap_allocator())
+	syntaxes = make([dynamic]^Syntax, long_lived_allocator())
 	scratch := scratch_begin()
 	defer scratch_end(scratch)
 	// the tree form first: the others fall back to it for kinds they don't spell
@@ -621,7 +656,7 @@ load_builtin_syntaxes :: proc "contextless" () {
 
 // nil and the diagnostics (in `allocator`) if the text has errors
 new_syntax :: proc(text: string, allocator := context.temp_allocator) -> (^Syntax, [dynamic]Diagnostic) {
-	syntax := new(Syntax, runtime.heap_allocator())
+	syntax := new(Syntax, long_lived_allocator())
 	diagnostics := load_syntax(syntax, text, allocator)
 	if len(diagnostics) > 0 {
 		syntax_destroy(syntax)
@@ -632,7 +667,7 @@ new_syntax :: proc(text: string, allocator := context.temp_allocator) -> (^Synta
 
 syntax_destroy :: proc(syntax: ^Syntax) {
 	virtual.arena_destroy(&syntax.arena)
-	free(syntax, runtime.heap_allocator())
+	free(syntax, long_lived_allocator())
 }
 
 register_syntax :: proc(syntax: ^Syntax) {
@@ -660,19 +695,3 @@ find_syntax_for_path :: proc(path: string) -> ^Syntax {
 	return best
 }
 
-// load every .syntax file in a directory; files with errors are skipped and reported.
-// What `report` gets is only valid during the call
-load_syntax_directory :: proc(directory: string, report: proc(path: string, text: string, diagnostics: []Diagnostic)) {
-	scratch := scratch_begin()
-	defer scratch_end(scratch)
-	files, err := os.read_all_directory_by_path(directory, scratch.allocator)
-	if err != nil do return
-	for file in files {
-		if !strings.has_suffix(file.name, ".syntax") do continue
-		data, read_err := os.read_entire_file_from_path(file.fullpath, scratch.allocator)
-		if read_err != nil do continue
-		syntax, diagnostics := new_syntax(string(data), scratch.allocator)
-		if syntax != nil do register_syntax(syntax)
-		else if report != nil do report(file.fullpath, string(data), diagnostics[:])
-	}
-}

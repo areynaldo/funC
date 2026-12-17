@@ -106,6 +106,7 @@ Node_Kind :: enum u8 {
 	SliceType,
 	PointerType,
 	ProcedureType,
+	CallerName, // a name from the scope of the macro's caller, written with a backtick: `game. Only a #macro may use one
 	Identifier,
 	StringLiteral,
 	FloatLiteral, // before IntegerLiteral: `1.5` would read as `1`
@@ -121,6 +122,7 @@ Node :: struct {
 	start: u32, // byte range of the source the node was parsed from
 	end:   u32,
 	flags: bit_set[Node_Flag;u8],
+	comment: u32, // an index into Tree.comments: what was written around the node in a list; 0 for nothing (comments.odin)
 }
 
 Node_Flag :: enum u8 {
@@ -138,6 +140,7 @@ Node_Flag :: enum u8 {
 Tree :: struct {
 	nodes: #soa[dynamic]Node,
 	extra: [dynamic]u32, // lists: count followed by that many Node_Ids
+	comments: [dynamic]Comment, // index 0 = no comment
 	atoms: Atoms,
 	// per node, filled by check: what each expression evaluates to, ...
 	types: [dynamic]Type,
@@ -190,6 +193,7 @@ tree_setup :: proc(tree: ^Tree) {
 	allocator := tree_allocator(tree)
 	tree.nodes = make_soa(#soa[dynamic]Node, allocator)
 	tree.extra = make([dynamic]u32, allocator)
+	tree.comments = make([dynamic]Comment, allocator)
 	tree.atoms.text = make([dynamic]string, allocator)
 	tree.atoms.lookup = make(map[string]Atom, allocator)
 	tree.types = make([dynamic]Type, allocator)
@@ -205,6 +209,7 @@ tree_setup :: proc(tree: ^Tree) {
 	tree.uids = make([dynamic]Node_Uid, allocator)
 	append(&tree.nodes, Node{}) // index 0 = none
 	append(&tree.extra, 0) // index 0 = empty list
+	append(&tree.comments, Comment{}) // index 0 = none
 	intern(&tree.atoms, "") // atom 0 = empty
 }
 
@@ -264,7 +269,7 @@ BINARY :: bit_set[Node_Kind] {
 UNARY :: bit_set[Node_Kind]{.Negate, .Not, .BitNot, .AddressOf}
 EXPRESSION :: BINARY + UNARY + bit_set[Node_Kind] {
 	.FunctionCall, .Selector, .Index, .SliceExpression, .Dereference, .CompositeLiteral,
-	.Identifier, .StringLiteral, .FloatLiteral, .IntegerLiteral,
+	.CallerName, .Identifier, .StringLiteral, .FloatLiteral, .IntegerLiteral,
 }
 TYPE :: bit_set[Node_Kind]{.Type, .PolymorphicType, .ArrayType, .SoaArrayType, .SliceType, .DynamicArrayType, .PointerType, .ProcedureType}
 // the types that start with something no expression starts with, so they can stand where an
@@ -283,7 +288,7 @@ DECLARATION :: bit_set[Node_Kind] {
 	.EnumDeclaration, .BitSetDeclaration, .DistinctDeclaration, .FunctionDeclaration, .AliasDeclaration, .ConstantDeclaration,
 }
 // the kinds that are one word or delimited on both sides: they never need the group around them
-PRIMARY :: bit_set[Node_Kind]{.CompositeLiteral, .Identifier, .StringLiteral, .FloatLiteral, .IntegerLiteral}
+PRIMARY :: bit_set[Node_Kind]{.CompositeLiteral, .CallerName, .Identifier, .StringLiteral, .FloatLiteral, .IntegerLiteral}
 // what a literal's braces hold: values, or `name = value` for a struct
 LITERAL_ELEMENT :: EXPRESSION + bit_set[Node_Kind]{.FieldInit}
 // statements whose expressions are followed by a `{`: a name there is not the start of a composite literal
@@ -302,7 +307,7 @@ PRECEDENCE := #partial [Node_Kind]u8 {
 	.Negate           = 7, .Not = 7, .BitNot = 7, .AddressOf = 7,
 	.FunctionCall     = 8,
 	.Selector         = 9, .Index = 9, .SliceExpression = 9, .Dereference = 9,
-	.CompositeLiteral = 10, .Identifier = 10, .StringLiteral = 10, .FloatLiteral = 10, .IntegerLiteral = 10,
+	.CompositeLiteral = 10, .CallerName = 10, .Identifier = 10, .StringLiteral = 10, .FloatLiteral = 10, .IntegerLiteral = 10,
 }
 
 Field_Kind :: enum u8 {
@@ -397,6 +402,7 @@ KIND_NAMES := [Node_Kind]string {
 	.AddressOf           = "address",
 	.FieldInit           = "field",
 	.CompositeLiteral    = "literal",
+	.CallerName          = "caller",
 	.Identifier          = "id",
 	.StringLiteral       = "str",
 	.FloatLiteral        = "float",
@@ -493,6 +499,7 @@ FIELDS := #partial [Node_Kind][]Field {
 	.AddressOf           = OPERAND,
 	.CompositeLiteral    = {{"type", .Child, 0, TYPE, false}, {"elements", .List, 1, LITERAL_ELEMENT, false}},
 	.FieldInit           = {{"name", .Atom, 0, {}, false}, {"value", .Child, 0, EXPRESSION, false}},
+	.CallerName          = NAME_ONLY,
 	.Identifier          = NAME_ONLY,
 	.StringLiteral       = VALUE_ONLY,
 	.FloatLiteral        = VALUE_ONLY,
@@ -545,6 +552,13 @@ Layout :: enum u8 {
 
 Byte_Set :: [256]bool
 
+// How a syntax spells one directive: `directive.macro = '@macro' [newline target]`. The name is part of the
+// rule, so a directive can be a keyword or a decorator of its own. Directives without a rule use `directive`
+Directive_Rule :: struct {
+	name:  string,
+	parts: []Syntax_Part,
+}
+
 Syntax :: struct {
 	name:        string,
 	title:       string,
@@ -555,6 +569,7 @@ Syntax :: struct {
 	layout:      Layout,
 	spacing:     int, // blank lines around each procedure at file level
 	rules:       [Node_Kind][]Syntax_Part,
+	directives:  [dynamic]Directive_Rule,
 	composite_clashes: bool, // a literal `Point{...}` opens with what a block does (`{`), so an `if x {` header can't hold one unparenthesized
 	skin_names:  map[string]string, // the spelling this syntax gives a primitive type (`double`) -> the type's own name (`f64`)
 	skins:       map[string]string, // and back
@@ -775,7 +790,15 @@ print_node :: proc(printer: ^Printer, node_id: Node_Id) {
 		strings.write_string(&printer.output, atom_text(printer.tree, node.atom)) // broken text stays as typed
 		return
 	}
-	print_parts(printer, node, printer.syntax.rules[node.kind])
+	if node.kind == .File && node.comment != 0 {
+		print_leading(printer, printer.tree.comments[node.comment], false)
+		print_newline(printer)
+	}
+	rule := printer.syntax.rules[node.kind]
+	if node.kind == .Directive do for override in printer.syntax.directives {
+		if override.name == atom_text(printer.tree, node.atom) {rule = override.parts; break}
+	}
+	print_parts(printer, node, rule)
 }
 
 // whether an Optional group's fields are set on this node
@@ -812,16 +835,25 @@ print_parts :: proc(printer: ^Printer, node: Node, parts: []Syntax_Part) {
 			items := list_items(printer.tree, node.slots[part.slot])
 			if len(items) == 0 do strings.write_string(&printer.output, part.empty)
 			for item, item_index in items {
+				comment := printer.tree.comments[printer.tree.nodes[item].comment]
 				if part.text == "\n" {
 					if item_index > 0 {
+						print_trailing(printer, printer.tree.nodes[items[item_index - 1]].comment)
 						blank := blank_lines(printer.syntax, printer.tree.nodes[items[item_index - 1]].kind, printer.tree.nodes[item].kind)
 						if blank == 0 && .Blank_Before in printer.tree.nodes[item].flags do blank = 1
 						// bare newlines: a blank line has no indentation to trail
 						for _ in 0 ..< blank do strings.write_byte(&printer.output, '\n')
 					}
+					print_leading(printer, comment, true)
 					print_newline(printer)
 				} else if part.wrap && item_index > 0 {
 					strings.write_string(&printer.output, part.text)
+					print_trailing(printer, printer.tree.nodes[items[item_index - 1]].comment)
+					print_leading(printer, comment, true)
+					print_newline(printer)
+				} else if part.wrap && (comment.note != 0 || comment.doc != 0) {
+					// the first item follows a newline the rule printed: its comments go where it would have
+					print_leading(printer, comment, false)
 					print_newline(printer)
 				} else if part.before || item_index > 0 {
 					strings.write_string(&printer.output, part.text)
@@ -829,6 +861,18 @@ print_parts :: proc(printer: ^Printer, node: Node, parts: []Syntax_Part) {
 				print_child(printer, part, item)
 			}
 			if part.wrap && len(items) > 0 do strings.write_string(&printer.output, part.text)
+			if len(items) > 0 {
+				last := printer.tree.nodes[items[len(items) - 1]].comment
+				if (part.text == "\n" || part.wrap) && printer.tree.comments[last].trailing != 0 {
+					print_trailing(printer, last)
+					// a comment runs to the end of the line, and a free layout has its closing `)` right after the list
+					if part.text == "\n" && printer.syntax.layout == .Free {
+						printer.indentation -= 1
+						print_newline(printer)
+						printer.indentation += 1
+					}
+				}
+			}
 		case .Newline:
 			print_newline(printer)
 		case .Indent:
@@ -874,10 +918,11 @@ Parser :: struct {
 	failed:         map[Memo_Key]u32, // into `failures`
 	failures:       [dynamic]Failure,
 	diagnostics:    [dynamic]Diagnostic,
+	claim:          int, // where the last trailing comment started: a list item that ends where its last child does must not take the child's (comments.odin)
 }
 
 Parser_State :: struct {
-	position, nodes, extra, scratch, diagnostics, tokens: int,
+	position, nodes, extra, scratch, diagnostics, tokens, comments, claim: int,
 }
 
 // atoms are not rolled back: interning is idempotent, a discarded name just stays in the table
@@ -890,6 +935,8 @@ save :: proc(parser: ^Parser) -> Parser_State {
 		len(parser.scratch),
 		len(parser.diagnostics),
 		len(parser.tree.tokens),
+		len(parser.tree.comments),
+		parser.claim,
 	}
 }
 
@@ -901,6 +948,8 @@ restore :: proc(parser: ^Parser, state: Parser_State) {
 	resize(&parser.scratch, state.scratch)
 	resize(&parser.diagnostics, state.diagnostics)
 	resize(&parser.tree.tokens, state.tokens)
+	resize(&parser.tree.comments, state.comments)
+	parser.claim = state.claim
 }
 
 fail :: proc(parser: ^Parser, what: string, literal := false) {
@@ -996,6 +1045,8 @@ is_postfix :: proc(kind: Node_Kind, rule: []Syntax_Part) -> bool {
 parse_list :: proc(parser: ^Parser, part: ^Syntax_Part) -> (list: u32, ok: bool) {
 	zone(.Parse_List)
 	scratch_start := len(parser.scratch)
+	// where the comments before the first item start; after that, where the item before ended
+	region_start, drop_first := first_region_start(parser, parser.position), false
 
 	if part.text == "\n" {
 		saved_bracket_depth, saved_column := parser.bracket_depth, parser.indent_column
@@ -1026,15 +1077,16 @@ parse_list :: proc(parser: ^Parser, part: ^Syntax_Part) -> (list: u32, ok: bool)
 				if parser.fail_position == item_start {restore(parser, state); break}
 				item = recover_line(parser, item_start)
 			}
+			blank_before := attach_comments(parser, part, item, region_start, drop_first)
 			// a blank line the user put there is kept, unless the syntax's spacing puts one there anyway
 			if len(parser.scratch) > scratch_start {
 				previous := parser.tree.nodes[parser.scratch[len(parser.scratch) - 1]]
 				current := &parser.tree.nodes[item]
-				if blank_lines(parser.syntax, previous.kind, current.kind) == 0 &&
-				   has_blank_line(parser.source[previous.end:item_start]) {
+				if blank_lines(parser.syntax, previous.kind, current.kind) == 0 && blank_before {
 					current.flags += {.Blank_Before}
 				}
 			}
+			region_start, drop_first = int(parser.tree.nodes[item].end), true
 			append(&parser.scratch, item)
 		}
 		parser.bracket_depth, parser.indent_column = saved_bracket_depth, saved_column
@@ -1048,6 +1100,10 @@ parse_list :: proc(parser: ^Parser, part: ^Syntax_Part) -> (list: u32, ok: bool)
 			if (part.before || len(parser.scratch) > scratch_start) && !match_literal(parser, part.text) do break
 			item, item_ok := parse_kinds(parser, part.allow, part.bare)
 			if !item_ok {restore(parser, state); break}
+			if part.wrap {
+				attach_comments(parser, part, item, region_start, drop_first)
+				region_start, drop_first = int(parser.tree.nodes[item].end), true
+			}
 			append(&parser.scratch, item)
 		}
 		if part.wrap && len(parser.scratch) > scratch_start do match_literal(parser, part.text) // a comma after the last one
@@ -1134,7 +1190,16 @@ parse_rule_from_start :: proc(parser: ^Parser, kind: Node_Kind, first_child: Nod
 		start_index = 1
 	}
 	tokens_start := len(parser.tree.tokens)
-	if !parse_parts(parser, &node, rule[start_index:]) do return 0, false
+	// a directive this syntax gives a spelling of its own (`directive.macro = ...`) is tried before the general one
+	spelled := false
+	if kind == .Directive do for override in parser.syntax.directives {
+		state, before := save(parser), node
+		node.atom = intern(&parser.tree.atoms, override.name)
+		if parse_parts(parser, &node, override.parts) {spelled = true; break}
+		restore(parser, state)
+		node = before
+	}
+	if !spelled && !parse_parts(parser, &node, rule[start_index:]) do return 0, false
 	node.end = u32(parser.position)
 	id := add_node(parser.tree, node)
 	// the node's own tokens learn its id; its children's already have theirs
@@ -1501,6 +1566,7 @@ parse :: proc(tree: ^Tree, syntax: ^Syntax, source: string) -> (Node_Id, [dynami
 
 	skip_blank(&parser)
 	root, ok := parse_rule(&parser, .File, 0)
+	if ok do attach_file_comment(&parser, root)
 	skip_blank(&parser)
 	if len(parser.diagnostics) > 0 || !ok || parser.position < len(source) {
 		restore(&parser, before)
@@ -1510,6 +1576,7 @@ parse :: proc(tree: ^Tree, syntax: ^Syntax, source: string) -> (Node_Id, [dynami
 		clear(&parser.failures) // what failed with the filter on may not fail without it
 		skip_blank(&parser)
 		root, ok = parse_rule(&parser, .File, 0)
+		if ok do attach_file_comment(&parser, root)
 	}
 	tree.stats.rule_attempts = parser.attempts
 	if tree.stats.reran do tree.stats.rerun_attempts += parser.attempts

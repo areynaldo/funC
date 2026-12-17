@@ -82,6 +82,10 @@
       {
         "command": "funC.viewAs.rust",
         "title": "funC: View as Rust"
+      },
+      {
+        "command": "funC.viewAs.gdscript",
+        "title": "funC: View as GDScript"
       }
     ],
     "menus": {
@@ -132,6 +136,10 @@
         {
           "command": "funC.viewAs.rust",
           "when": "resourceExtname == .func || resourceScheme == funcview"
+        },
+        {
+          "command": "funC.viewAs.gdscript",
+          "when": "resourceExtname == .func || resourceScheme == funcview"
         }
       ]
     },
@@ -141,7 +149,7 @@
         "funC.defaultView": {
           "type": "string",
           "default": "python",
-          "description": "Syntax used when a view opens automatically: odin, lua, python, c, haskell, lisp, or the name of one of your own syntaxes."
+          "description": "Syntax used when a view opens automatically: odin, lua, python, go, rust, gdscript, c, haskell, lisp, or the name of one of your own syntaxes."
         },
         "funC.autoOpenView": {
           "type": "boolean",

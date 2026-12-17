@@ -1,3 +1,4 @@
+#+build !js
 package lang
 
 import "core:fmt"
@@ -203,7 +204,8 @@ test_func_layout_is_free :: proc(t: ^testing.T) {
   )
 )`)
 	testing.expect_value(t, len(diagnostics), 0)
-	testing.expect_value(t, print_tree(&tree, syntax("func"), file, context.temp_allocator), FUNC_SOURCE)
+	// the comment is part of the tree
+	testing.expect_value(t, print_tree(&tree, syntax("func"), file, context.temp_allocator), "; hand written\n" + FUNC_SOURCE)
 }
 
 @(test)

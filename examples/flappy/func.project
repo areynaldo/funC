@@ -7,3 +7,7 @@ sources = shim.c
 flags = -lopengl32 -lgdi32 -lwinmm -lshell32 -luser32
 
 # raylib.fodin comes with funC (the vendor folder); the views are the usual ones
+
+# #meta procedures (the cloud layout) compile and run native code with tcc when the program is built, so a project has to turn them on.
+# tcc is found on PATH, or in scoop (`scoop install tcc`).
+meta = on

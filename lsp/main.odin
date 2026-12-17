@@ -53,7 +53,14 @@ is_project_file :: proc(uri: string) -> bool {
 
 // file:///c%3A/dir/a.func -> c:/dir/a.func
 uri_path :: proc(uri: string) -> string {
-	rest := strings.trim_prefix(uri, "file://")
+	// any scheme: a view is `funcview:/d%3A/dir/a.func.fpy`, and its project is the one of a.func.
+	// A scheme is two or more letters, so a drive letter ("c:/dir") isn't taken for one
+	rest := uri
+	if colon := strings.index_byte(uri, ':'); colon > 1 && colon + 1 < len(uri) && uri[colon + 1] == '/' {
+		letters := true
+		for character in transmute([]u8)uri[:colon] do if !(character >= 'a' && character <= 'z') && !(character >= 'A' && character <= 'Z') do letters = false
+		if letters do rest = strings.trim_prefix(uri[colon + 1:], "//")
+	}
 	builder := strings.builder_make(context.temp_allocator)
 	for index := 0; index < len(rest); index += 1 {
 		if rest[index] == '%' && index + 2 < len(rest) + 0 {

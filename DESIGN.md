@@ -29,10 +29,11 @@ Planned directives, each one row:
 
 The rule: **no second language.** Anything that runs or expands at compile time is written in funC, in the same syntax, in every view. Code is never built out of strings of text, except by an explicit `#meta` escape hatch.
 
-1. **`#macro` (lang/macros.odin)**: an ordinary procedure whose call is replaced by its body, arguments put in. A body that is one `return value` is an expression macro; any other body is a statement macro, called on a line of its own. Arguments are pieces of the tree, not values (precedence is kept, and `twice(next())` calls `next` twice, as in Nim templates). Variables the macro declares get a fresh name per expansion (`t__1`), so they can't capture the caller's; everything else is the caller's. Macros nest, and expand to a fixed point with a depth limit. It happens on the tree before checking (`expand_macros`), the file as written is untouched, and no compiler is needed.
+1. **`#macro` (lang/macros.odin)**: an ordinary procedure whose call is replaced by its body, arguments put in. A body that is one `return value` is an expression macro; any other body is a statement macro, called on a line of its own. Arguments are pieces of the tree, not values (precedence is kept, and `twice(next())` calls `next` twice, as in Nim templates). Hygiene follows Jai: a macro sees the scope it is *defined* in. Variables it declares get a fresh name per expansion (`t__1`), so they can't capture the caller's. A name it uses but doesn't declare has to be one of the file's own (procedures, constants, types, imports) or a builtin; anything else is an error where the macro is written. A variable of the caller's that would hide a name the macro uses is an error at the call, not a silent capture. The way into the caller's scope is explicit: a backtick (`` `game ``, the `caller` node kind, spelled with a backtick in every view) is looked up where the macro is used, and `return` in a macro returns from the caller. Macros nest, and expand to a fixed point with a depth limit. It happens on the tree before checking (`expand_macros`), the file as written is untouched, and no compiler is needed.
 2. **`#meta` (meta/meta.odin)**: a procedure that runs at build time and *prints declarations*. The program it needs (imports, and the constants, types, procedures it uses, transitively) is made the `main` of a program, compiled by the C89 backend, and run with tcc; the output is parsed as Odin-view declarations and added to the file. Each generated declaration is wrapped as `#generated("name") declaration`, so every view of the expanded program says where it came from, and pasting it into the file freezes it. Results are cached by the hash of the C that ran.
 3. **Trust.** `#meta` runs native code, so it is off until the project says `meta = on` (`func.project`, lang/project.odin), and an editor never turns it on by opening a file. `meta.disable = name` skips one. A diagnostic at the `#meta` says why it didn't run.
-4. **The project file** (`func.project`, found by walking up from a file) is parsed by the core library, so the CLI and the language server read it identically: which views are offered (the core views rust, lua, python, go, odin and the tree form can't be turned off), extra syntax directories, `meta`, `tcc`.
+4. **Spelling a directive.** Every syntax has one `directive` rule (`#name(args) target`), and one directive can have a rule of its own: `directive.macro = '@macro' [newline target]` makes Python write `#macro` as a decorator, and `directive.meta = '#[meta]' [newline target]` makes Rust write an attribute. The rule has the parts of `directive` without `name` (the text says which directive it is); `arguments` can be left out for directives that take none. The rule is tried before the general one when reading, so a view can give `macro` and `meta` a keyword or decorator form and leave the rest alone.
+5. **The project file** (`func.project`, found by walking up from a file) is parsed by the core library, so the CLI and the language server read it identically: which views are offered (the core views rust, lua, python, go, odin and the tree form can't be turned off), extra syntax directories, `meta`, `tcc`.
 
 Next, in the same spirit:
 
@@ -54,6 +55,18 @@ Odin's way: a binding is a package written in the language, not a generated blob
 - **Struct layout** is C's by construction. Foreign structs aren't redefined at all.
 
 Not yet: variadic C functions (raylib's `TextFormat` is bound as the one-integer form), `#packed` and `#align(n)`, callbacks (a procedure value passed to C), pointers to opaque types, `[^]T` multi-pointers, generating a binding from a header, qualified names (`rl.InitWindow`), platform conditions inside a package (`#link` of system libraries lives in the project's `flags`).
+
+## Comments (done, first version)
+
+Comments are part of the tree, so converting between views keeps them. They belong to the items of a list with one item per line (declarations, fields, members, statements) and come in three kinds, the way Go tells them apart:
+
+- **Doc comment**: the comment right above a declaration, field or member, with no blank line between. `// Point is a place.` above `Point :: struct`.
+- **Note**: any other comment above an item: prose on its own, a section heading, a comment above a statement. A note can be followed by a blank line, and a note and a doc comment above the same item are kept apart.
+- **Trailing comment**: after the item on its line.
+
+The comment marker is the syntax's `comment` setting, so a `//` comment in the Odin view is `;` in the tree form and `--` in Lua. A comment above the first declaration of a file belongs to the file.
+
+Not kept yet: comments inside an expression, after the last item of a block, and in lists a syntax writes on one line (Lua fields, parameters). The tree form writes struct fields, union variants and enum members one per line so that it keeps all of them.
 
 ## Style
 

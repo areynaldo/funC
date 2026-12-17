@@ -31,6 +31,12 @@
 #   field!call      a call here must be wrapped in the group, beyond what precedence decides
 #   indent dedent newline   layout when printing
 #
+# One directive can have a spelling of its own: `directive.NAME = parts`, with the parts of `directive`
+# but no `name` (the rule says which directive it is, so it starts with text). The name is one of
+# assert meta generated macro foreign link. Python writes `#macro f :: proc` as a decorator:
+#   directive.macro = '@macro' [newline target]
+# A directive without a rule of its own is written by the `directive` rule
+#
 # Node kinds and their fields. Each field is used exactly once; the ones marked ? can be
 # absent and go inside [ ]. A kind with no rule is written in its .func tree form.
 #   file     package declarations        import  path
@@ -154,6 +160,7 @@ address = '&' operand
 field  = name ' = ' value
 literal = type '{' elements*', ' '}'
 id     = name
+caller     = '`' name
 str    = value:string
 int    = value:number
 float  = value:float

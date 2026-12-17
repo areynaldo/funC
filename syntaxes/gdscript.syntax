@@ -1,0 +1,103 @@
+# A GDScript-like view (Godot). Blocks end where the indentation does.
+# `var x := 1` infers the type, `var x: int = 1` states it, and `x = 2` assigns to a variable that exists.
+# GDScript has no packages, pointers or `defer`: those use the same spellings as the Python view,
+# and kinds this file leaves out are written the way the tree is.
+name      = gdscript
+title     = GDScript
+extension = .fgd
+comment   = #
+layout    = indent
+spacing   = 2
+group     = '(' ')'
+
+# what this view calls the primitive types
+type.f64 = float
+type.f32 = float32
+type.string = String
+type.i8 = int8
+type.i16 = int16
+type.i32 = int32
+type.i64 = int64
+type.u8 = uint8
+type.u16 = uint16
+type.u32 = uint32
+type.u64 = uint64
+
+file   = 'class_name ' package declarations*line
+import = 'import ' path:string
+var    = 'var ' name ' := ' value
+typed_var = 'var ' name ': ' type [' = ' value]
+const  = 'const ' name ' = ' value
+alias  = 'type ' name ' = ' type
+assign = target ' = ' value
+add_assign = target ' += ' value
+sub_assign = target ' -= ' value
+mul_assign = target ' *= ' value
+div_assign = target ' /= ' value
+proc   = 'func ' name '(' parameters*', ' ')' [' -> ' result] body
+param  = name ': ' type
+type   = name
+block  = ':' indent statements*line dedent
+expr   = expression
+struct = 'class ' name ':' indent fields*line dedent
+enum   = 'enum ' name ' {' members*', ' '}'
+member = name [' = ' value]
+if     = 'if ' condition then [newline 'else' otherwise]
+while  = 'while ' condition body
+for_range = 'for ' variable ' in range(' from ', ' to ')' body
+for_through = 'for ' variable ' in through(' from ', ' to ')' body
+for_each = 'for ' variable ' in ' collection body
+switch = 'match ' subject ':' indent cases*line dedent
+case   = [values*', ' else '_'] ':' indent body*line dedent
+break  = 'break'
+continue = 'continue'
+return = 'return' [' ' value]
+call   = function '(' arguments*', ' ')'
+select = base '.' name
+index  = base '[' index ']'
+slice_of = base '[' [low] ':' [high] ']'
+or     = left ' or ' right
+and    = left ' and ' right
+eq     = left ' == ' right
+ne     = left ' != ' right
+lt     = left ' < ' right
+le     = left ' <= ' right
+gt     = left ' > ' right
+ge     = left ' >= ' right
+in     = left ' in ' right
+add    = left ' + ' right
+sub    = left ' - ' right
+mul    = left ' * ' right
+div    = left ' / ' right
+mod    = left ' % ' right
+bit_or = left ' | ' right
+bit_xor = left ' ^ ' right
+bit_and = left ' & ' right
+shl    = left ' << ' right
+shr    = left ' >> ' right
+neg    = '-' operand
+not    = 'not ' operand
+bit_not = '~' operand
+deref  = '*' operand
+address = '&' operand
+id     = name
+caller     = '`' name
+str    = value:string
+int    = value:number
+float  = value:float
+literal = type '{' elements*', ' '}'
+field  = name ': ' value
+array  = 'FixedArray[' length ', ' element ']'
+slice  = 'Slice[' element ']'
+dynamic_array = 'Array[' element ']'
+pointer = 'Ptr[' element ']'
+proc_type = 'Callable[[' parameters*', ' ']' [', ' result] ']'
+directive = '@' name '(' arguments*', ' ')' [' ' target]
+defer  = 'defer ' statement
+union  = 'class ' name '(Union)' ':' indent variants*line dedent
+bit_set = 'bitset ' name ' = ' element
+distinct = 'distinct ' name ' = ' base
+poly   = '$' name
+soa_array = 'SoA[' length ', ' element ']'
+no_bounds_check = 'unchecked' body
+type_switch = 'match ' binding ' in ' subject ':' indent cases*line dedent

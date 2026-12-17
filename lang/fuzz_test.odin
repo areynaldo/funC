@@ -1,3 +1,4 @@
+#+build !js
 // Fuzzing: real programs, in every syntax, damaged in random ways, then fed to the parser, the
 // printer and the checker. Whatever the input, they must finish within a fixed budget, report
 // positions inside the source, and agree with themselves.
@@ -27,7 +28,7 @@ FUZZ_CORPUS := [?]string {
 	#load("../examples/showcase.func", string),
 	#load("../examples/types.func", string),
 	#load("../examples/zoo.func", string),
-	#load("../examples/flappy/flappy.fodin", string),
+	#load("../examples/flappy/flappy.func", string),
 }
 
 // scraps that tend to break parsers: unbalanced brackets, odd quotes, long runs of one byte
@@ -190,7 +191,7 @@ fuzz_every_syntax :: proc(t: ^testing.T) {
 	tree_init(&tree)
 	defer tree_destroy(&tree)
 	for program, program_index in FUZZ_CORPUS {
-		source_syntax := program_index == len(FUZZ_CORPUS) - 1 ? find_syntax("odin") : find_syntax("func")
+		source_syntax := find_syntax("func")
 		source, allocated := strings.replace_all(program, "\r\n", "\n") // the same string, when there is nothing to replace
 		defer if allocated do delete(source)
 		original: Tree

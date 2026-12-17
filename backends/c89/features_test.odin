@@ -1,3 +1,4 @@
+#+build !js
 package c89
 
 import "core:fmt"

@@ -5,22 +5,39 @@
     (const "SCALE" (float 2.5))
     (directive "assert" (gt (id "LENGTH") (int 0)) (str "the showcase needs a length"))
 
-    (enum "Color" (member "Red") (member "Green" (int 5)) (member "Blue"))
+    (enum "Color"
+        (member "Red")
+        (member "Green" (int 5))
+        (member "Blue"))
 
-    (enum "Flag" (member "Fast") (member "Strong") (member "Wet"))
+    (enum "Flag"
+        (member "Fast")
+        (member "Strong")
+        (member "Wet"))
     (bit_set "Flags" (type "Flag"))
     (distinct "Meters" (type "f32"))
 
-    (struct "Point" (param "x" (type "int")) (param "y" (type "int")))
+    (struct "Point"
+        (param "x" (type "int"))
+        (param "y" (type "int")))
 
-    (struct "Node" (param "value" (type "int")) (param "next" (pointer (type "Node"))))
+    (struct "Node"
+        (param "value" (type "int"))
+        (param "next" (pointer (type "Node"))))
 
-    (struct "Particles" (param "x" (type "f32")) (param "y" (type "f32")))
-    (struct "Circle" (param "radius" (type "f32")))
+    (struct "Particles"
+        (param "x" (type "f32"))
+        (param "y" (type "f32")))
+    (struct "Circle"
+        (param "radius" (type "f32")))
 
-    (struct "Rectangle" (param "width" (type "f32")) (param "height" (type "f32")))
+    (struct "Rectangle"
+        (param "width" (type "f32"))
+        (param "height" (type "f32")))
 
-    (union "Shape" (type "Circle") (type "Rectangle"))
+    (union "Shape"
+        (type "Circle")
+        (type "Rectangle"))
 
     (alias "Operation" (proc_type ((type "int") (type "int")) (type "int")))
 

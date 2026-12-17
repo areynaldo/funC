@@ -1,3 +1,4 @@
+#+build !js
 // Hard limits, in the way of TigerBeetle's "put a limit on everything": numbers a change must not
 // break. They count rule attempts and nodes, which are the same on every machine, so they can be
 // exact. The limits sit about 25% over what the programs cost today. Going over one is a decision,
@@ -32,7 +33,7 @@ budget_parse_attempts :: proc(t: ^testing.T) {
 		original: Tree
 		tree_init(&original)
 		defer tree_destroy(&original)
-		root, _ := parse(&original, index == len(FUZZ_CORPUS) - 1 ? find_syntax("odin") : find_syntax("func"), source)
+		root, _ := parse(&original, find_syntax("func"), source)
 		for syntax in syntaxes {
 			view := print_tree(&original, syntax, root)
 			defer delete(view)

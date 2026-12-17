@@ -15,8 +15,6 @@
 package lang
 
 import "core:fmt"
-import "core:os"
-import "core:path/filepath"
 import "core:strings"
 
 // bindings that ship with funC
@@ -24,14 +22,9 @@ VENDOR_FILES := #load_directory("../vendor")
 
 // A package's text, and the name of the file it came from (its extension says the view)
 find_package_file :: proc(project: ^Project, name: string, allocator := context.temp_allocator) -> (text, file: string, found: bool) {
-	for directory in project.package_dirs {
-		for syntax in syntaxes {
-			candidate, _ := filepath.join({project_path(project, directory), strings.concatenate({name, syntax.extension}, allocator)}, allocator)
-			if data, err := os.read_entire_file_from_path(candidate, allocator); err == nil do return string(data), candidate, true
-		}
-	}
+	if text, file, found := read_package_directories(project, name, allocator); found do return text, file, true
 	for vendored in VENDOR_FILES {
-		if strings.has_prefix(vendored.name, name) && filepath.stem(vendored.name) == name && find_syntax_for_path(vendored.name) != nil {
+		if strings.has_prefix(vendored.name, name) && path_stem(vendored.name) == name && find_syntax_for_path(vendored.name) != nil {
 			return string(vendored.data), vendored.name, true
 		}
 	}
@@ -88,7 +81,7 @@ gather_package_items :: proc(tree: ^Tree, source: []Node_Id, project: ^Project, 
 				code   = .Type_Error,
 				start  = tree.nodes[declaration].start,
 				end    = tree.nodes[declaration].end,
-				detail = fmt.aprintf("the package `%s` has an error (%s, line %d): %s", name, filepath.base(file), line, diagnostic_message(errors[0]), allocator = tree_allocator(tree)),
+				detail = fmt.aprintf("the package `%s` has an error (%s, line %d): %s", name, path_base(file), line, diagnostic_message(errors[0]), allocator = tree_allocator(tree)),
 			})
 			continue
 		}

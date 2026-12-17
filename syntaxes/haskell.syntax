@@ -26,7 +26,7 @@ type.string = String
 
 file   = 'module ' package ' where' declarations*line
 import = 'import ' path:string
-directive = '#' name '(' arguments*', ' ')' [' ' target]
+directive = '#' name ['(' arguments*', ' ')'] [' ' target]
 typed_var = name ' :: ' type [' = ' value]
 const = 'const ' name ' = ' value
 alias = 'type ' name ' = ' type
@@ -98,6 +98,7 @@ not    = 'not ' operand
 field   = name ' = ' value
 literal = type '{' elements*', ' '}'
 id     = name
+caller     = '`' name
 str    = value:string
 int    = value:number
 float = value:float

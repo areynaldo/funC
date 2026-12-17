@@ -33,7 +33,8 @@ Guiding rules:
 - [x] VS Code extension: `funcview:` virtual views, views listed by the server, **Compile to C89**, `.syntax` files with live diagnostics, `install.ps1`.
 - [x] `funC` command-line tool: `check`, `print`, `c89`, `syntaxes`, `--syntaxes <dir>`.
 - [ ] Exercise the extension end to end in VS Code (installed, but only the server side is covered by tests).
-- [ ] Comments typed in a view are dropped on save until comments become annotations (step 3).
+- [x] Comments are in the tree (`lang/comments.odin`): doc comments (right above a declaration, field or member), notes (any other comment above an item) and trailing comments, on the items of lists with one item per line. Every syntax prints them and reads them back.
+- [ ] Comments in other places are still dropped: inside an expression, after the last item of a block, and anywhere a syntax writes a list on one line (Lua fields, Odin members, parameters).
 - [x] Semantic tokens: the parser records tokens as it parses (rolled back with the rest of its state), linked to their nodes; names are refined by use (callees, packages, constants). Every syntax is highlighted with no grammar of its own. `.syntax` files get a TextMate grammar.
 - [ ] Hover and document symbols, now that nodes have spans.
 - [ ] Incremental sync instead of full sync, once declaration chunks exist (step 2).
@@ -52,7 +53,7 @@ Guiding rules:
 - [ ] Add one `Annotation_Table` per key (`key`, `kind`, `uids`, `values`), sorted by uid.
 - [ ] Add a registry where plugins register annotation keys and their value kinds.
 - [ ] Step through the annotation tables alongside the node walk instead of looking each node up.
-- [ ] Make comments an annotation (`key = "comment"`). Today `skip_space` drops them.
+- [ ] Move comments into an annotation table (`key = "comment"`). Today they are a `comment` index on each node, into `Tree.comments`.
 
 ## 4. Syntaxes loaded from files
 

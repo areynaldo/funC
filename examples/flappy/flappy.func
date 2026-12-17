@@ -1,0 +1,240 @@
+(file "main"
+    (import "core:fmt")
+    (import "vendor:raylib")
+
+    (const "WIDTH" (int 480))
+    (const "HEIGHT" (int 640))
+    (const "GROUND" (int 560))
+    (const "PIPE_COUNT" (int 3))
+    (const "CLOUDS" (int 6))
+    (const "PIPE_WIDTH" (int 72))
+    (const "GAP" (int 168))
+    (const "SPACING" (int 230))
+    (const "BIRD_X" (int 120))
+    (const "BIRD_RADIUS" (int 15))
+    (const "GRAVITY" (float 1500.0))
+    (const "FLAP" (neg (float 460.0)))
+    (const "SPEED" (float 160.0))
+
+    (const "READY" (int 0))
+    (const "PLAYING" (int 1))
+    (const "DEAD" (int 2))
+
+    (struct "Pipe"
+        (param "x" (type "f32"))
+        (param "gap_top" (type "f32"))
+        (param "scored" (type "bool")))
+
+    (struct "Game"
+        (param "y" (type "f32"))
+        (param "velocity" (type "f32"))
+        (param "pipes" (array (id "PIPE_COUNT") (type "Pipe")))
+        (param "score" (type "int"))
+        (param "best" (type "int"))
+        (param "state" (type "int"))
+        (param "scroll" (type "f32")))
+
+    ; ---- build-time code ----
+    ; A #macro is a procedure whose call is replaced by its body. It sees the names of the file it is written in
+    ; (die, BIRD_RADIUS), and what it declares can't clash with the caller's. A name with a backtick is the
+    ; caller's: `game, `bird and `seed below belong to the procedure that uses the macro. A return returns from it.
+
+    ; ends the round and leaves the procedure that called it, when the condition holds
+    (directive "macro" (proc "die_if" (params (param "condition" (type "expr")))
+        (block
+            (if (id "condition")
+                (block
+                    (expr (call (id "die") (caller "game")))
+                    (return))))))
+
+    ; whether the bird touches a rectangle
+    (directive "macro" (proc "hits" (params (param "rectangle" (type "expr"))) (type "expr")
+        (block
+            (return (call (id "CheckCollisionCircleRec") (caller "bird") (id "BIRD_RADIUS") (id "rectangle"))))))
+
+    ; one row of a lookup table, written by the metaprogram below
+    (directive "macro" (proc "emit_table" (params (param "header" (type "expr")) (param "low" (type "expr")) (param "span" (type "expr")))
+        (block
+            (expr (call (select (id "fmt") "println") (id "header")))
+            (expr (call (select (id "fmt") "println") (str "    switch i {")))
+            (for_range "i" (int 0) (id "CLOUDS")
+                (block
+                    (assign (caller "seed") (mod (add (mul (caller "seed") (int 75)) (int 74)) (int 65537)))
+                    (expr (call (select (id "fmt") "println") (str "    case") (id "i") (str ":")))
+                    (expr (call (select (id "fmt") "println") (str "        return") (add (id "low") (mod (caller "seed") (id "span")))))))
+            (expr (call (select (id "fmt") "println") (str "    }")))
+            (expr (call (select (id "fmt") "println") (str "    return 0")))
+            (expr (call (select (id "fmt") "println") (str "}"))))))
+
+    ; A #meta procedure runs when the program is built (the project has to say `meta = on`) and prints
+    ; declarations. Where the clouds are is worked out here, once, and compiled in as three procedures.
+    ; Print the expanded program with `funC expand flappy.func` to see them.
+    (directive "meta" (proc "cloud_layout"
+        (block
+            (var "seed" (int 7))
+            (expr (call (id "emit_table") (str "cloud_x :: proc(i: int) -> int {") (int 0) (add (id "WIDTH") (int 200))))
+            (expr (call (id "emit_table") (str "cloud_y :: proc(i: int) -> int {") (int 30) (int 200)))
+            (expr (call (id "emit_table") (str "cloud_size :: proc(i: int) -> int {") (int 16) (int 20))))))
+
+    (proc "random_gap" (type "f32")
+        (block
+            (return (call (id "f32") (call (id "GetRandomValue") (int 80) (sub (sub (id "GROUND") (id "GAP")) (int 80)))))))
+
+    (proc "reset" (params (param "game" (pointer (type "Game"))))
+        (block
+            (assign (select (id "game") "y") (int 280))
+            (assign (select (id "game") "velocity") (int 0))
+            (assign (select (id "game") "score") (int 0))
+            (assign (select (id "game") "state") (id "READY"))
+            (for_range "i" (int 0) (id "PIPE_COUNT")
+                (block
+                    (assign (index (select (id "game") "pipes") (id "i")) (literal (type "Pipe") (field "x" (call (id "f32") (add (id "WIDTH") (mul (id "i") (id "SPACING"))))) (field "gap_top" (call (id "random_gap"))) (field "scored" (id "false"))))))))
+
+    (proc "flap_pressed" (type "bool")
+        (block
+            (return (or (call (id "IsKeyPressed") (id "KEY_SPACE")) (call (id "IsMouseButtonPressed") (id "MOUSE_BUTTON_LEFT"))))))
+
+    (proc "die" (params (param "game" (pointer (type "Game"))))
+        (block
+            (assign (select (id "game") "state") (id "DEAD"))
+            (if (gt (select (id "game") "score") (select (id "game") "best"))
+                (block
+                    (assign (select (id "game") "best") (select (id "game") "score"))))))
+
+    (proc "update" (params (param "game" (pointer (type "Game"))) (param "dt" (type "f32")))
+        (block
+            (if (eq (select (id "game") "state") (id "READY"))
+                (block
+                    (if (call (id "flap_pressed"))
+                        (block
+                            (assign (select (id "game") "state") (id "PLAYING"))
+                            (assign (select (id "game") "velocity") (id "FLAP"))))
+                    (return)))
+            (if (eq (select (id "game") "state") (id "DEAD"))
+                (block
+                    (if (or (call (id "flap_pressed")) (call (id "IsKeyPressed") (id "KEY_ENTER")))
+                        (block
+                            (expr (call (id "reset") (id "game")))))
+                    (return)))
+
+            (if (call (id "flap_pressed"))
+                (block
+                    (assign (select (id "game") "velocity") (id "FLAP"))))
+            (add_assign (select (id "game") "velocity") (mul (id "GRAVITY") (id "dt")))
+            (add_assign (select (id "game") "y") (mul (select (id "game") "velocity") (id "dt")))
+            (add_assign (select (id "game") "scroll") (mul (id "SPEED") (id "dt")))
+
+            (for_range "i" (int 0) (id "PIPE_COUNT")
+                (block
+                    (sub_assign (select (index (select (id "game") "pipes") (id "i")) "x") (mul (id "SPEED") (id "dt")))
+                    (if (lt (add (select (index (select (id "game") "pipes") (id "i")) "x") (id "PIPE_WIDTH")) (int 0))
+                        (block
+                            (var "behind" (select (index (select (id "game") "pipes") (mod (sub (add (id "i") (id "PIPE_COUNT")) (int 1)) (id "PIPE_COUNT"))) "x"))
+                            (assign (index (select (id "game") "pipes") (id "i")) (literal (type "Pipe") (field "x" (add (id "behind") (id "SPACING"))) (field "gap_top" (call (id "random_gap"))) (field "scored" (id "false"))))))
+                    (if (and (not (select (index (select (id "game") "pipes") (id "i")) "scored")) (lt (add (select (index (select (id "game") "pipes") (id "i")) "x") (id "PIPE_WIDTH")) (id "BIRD_X")))
+                        (block
+                            (assign (select (index (select (id "game") "pipes") (id "i")) "scored") (id "true"))
+                            (add_assign (select (id "game") "score") (int 1))))))
+
+            (expr (call (id "die_if") (or (gt (add (select (id "game") "y") (id "BIRD_RADIUS")) (id "GROUND")) (lt (sub (select (id "game") "y") (id "BIRD_RADIUS")) (int 0)))))
+            (var "bird" (literal (type "Vector2") (id "BIRD_X") (select (id "game") "y")))
+            (for_range "i" (int 0) (id "PIPE_COUNT")
+                (block
+                    (var "pipe" (index (select (id "game") "pipes") (id "i")))
+                    (var "top" (literal (type "Rectangle") (select (id "pipe") "x") (int 0) (id "PIPE_WIDTH") (select (id "pipe") "gap_top")))
+                    (var "below" (add (select (id "pipe") "gap_top") (id "GAP")))
+                    (var "bottom" (literal (type "Rectangle") (select (id "pipe") "x") (id "below") (id "PIPE_WIDTH") (sub (id "GROUND") (id "below"))))
+                    (expr (call (id "die_if") (or (call (id "hits") (id "top")) (call (id "hits") (id "bottom")))))))))
+
+    (proc "centered" (params (param "text" (type "cstring")) (param "y" (type "int")) (param "size" (type "int")) (param "color" (type "Color")))
+        (block
+            (expr (call (id "DrawText") (id "text") (div (sub (id "WIDTH") (call (id "MeasureText") (id "text") (id "size"))) (int 2)) (id "y") (id "size") (id "color")))))
+
+    (proc "draw_pipe" (params (param "pipe" (type "Pipe")))
+        (block
+            (var "x" (call (id "int") (select (id "pipe") "x")))
+            (var "top" (call (id "int") (select (id "pipe") "gap_top")))
+            (var "below" (add (id "top") (id "GAP")))
+            (expr (call (id "DrawRectangle") (id "x") (int 0) (id "PIPE_WIDTH") (id "top") (id "GREEN")))
+            (expr (call (id "DrawRectangle") (sub (id "x") (int 4)) (sub (id "top") (int 24)) (add (id "PIPE_WIDTH") (int 8)) (int 24) (id "LIME")))
+            (expr (call (id "DrawRectangle") (id "x") (id "below") (id "PIPE_WIDTH") (sub (id "GROUND") (id "below")) (id "GREEN")))
+            (expr (call (id "DrawRectangle") (sub (id "x") (int 4)) (id "below") (add (id "PIPE_WIDTH") (int 8)) (int 24) (id "LIME")))
+            (expr (call (id "DrawRectangleLines") (id "x") (int 0) (id "PIPE_WIDTH") (id "top") (id "DARKGREEN")))
+            (expr (call (id "DrawRectangleLines") (id "x") (id "below") (id "PIPE_WIDTH") (sub (id "GROUND") (id "below")) (id "DARKGREEN")))))
+
+    (proc "draw_bird" (params (param "game" (pointer (type "Game"))))
+        (block
+            (var "x" (id "BIRD_X"))
+            (var "y" (call (id "int") (select (id "game") "y")))
+            (var "tilt" (div (select (id "game") "velocity") (int 40)))
+            (expr (call (id "DrawCircle") (id "x") (id "y") (add (id "BIRD_RADIUS") (int 2)) (id "ORANGE")))
+            (expr (call (id "DrawCircle") (id "x") (id "y") (id "BIRD_RADIUS") (id "YELLOW")))
+            (expr (call (id "DrawCircle") (add (id "x") (int 6)) (sub (id "y") (int 5)) (int 5) (id "WHITE")))
+            (expr (call (id "DrawCircle") (add (id "x") (int 8)) (sub (id "y") (int 5)) (int 2) (id "BLACK")))
+            (expr (call (id "DrawTriangle") (literal (type "Vector2") (call (id "f32") (add (id "x") (int 12))) (add (call (id "f32") (id "y")) (id "tilt"))) (literal (type "Vector2") (call (id "f32") (add (id "x") (int 12))) (add (add (call (id "f32") (id "y")) (int 8)) (id "tilt"))) (literal (type "Vector2") (call (id "f32") (add (id "x") (int 24))) (add (add (call (id "f32") (id "y")) (int 4)) (id "tilt"))) (id "RED")))))
+
+    ; the clouds drift left slower than the ground, and come back on the right
+    (proc "draw_clouds" (params (param "game" (pointer (type "Game"))))
+        (block
+            (var "span" (add (id "WIDTH") (int 200)))
+            (for_range "i" (int 0) (id "CLOUDS")
+                (block
+                    (var "size" (call (id "cloud_size") (id "i")))
+                    (var "x" (mod (sub (call (id "cloud_x") (id "i")) (div (call (id "int") (select (id "game") "scroll")) (int 6))) (id "span")))
+                    (if (lt (id "x") (int 0))
+                        (block
+                            (add_assign (id "x") (id "span"))))
+                    (sub_assign (id "x") (int 100))
+                    (var "y" (call (id "cloud_y") (id "i")))
+                    (var "white" (call (id "Fade") (id "WHITE") (float 0.8)))
+                    (expr (call (id "DrawCircle") (id "x") (id "y") (call (id "f32") (id "size")) (id "white")))
+                    (expr (call (id "DrawCircle") (add (id "x") (id "size")) (add (id "y") (int 4)) (call (id "f32") (sub (id "size") (int 4))) (id "white")))
+                    (expr (call (id "DrawCircle") (sub (id "x") (id "size")) (add (id "y") (int 6)) (call (id "f32") (sub (id "size") (int 6))) (id "white")))))))
+
+    (proc "draw" (params (param "game" (pointer (type "Game"))))
+        (block
+            (expr (call (id "ClearBackground") (id "SKYBLUE")))
+            (expr (call (id "DrawRectangleGradientV") (int 0) (int 0) (id "WIDTH") (id "GROUND") (id "SKYBLUE") (id "RAYWHITE")))
+            (expr (call (id "draw_clouds") (id "game")))
+            (for_range "i" (int 0) (id "PIPE_COUNT")
+                (block
+                    (expr (call (id "draw_pipe") (index (select (id "game") "pipes") (id "i"))))))
+
+            (expr (call (id "DrawRectangle") (int 0) (id "GROUND") (id "WIDTH") (sub (id "HEIGHT") (id "GROUND")) (id "BEIGE")))
+            (expr (call (id "DrawRectangle") (int 0) (id "GROUND") (id "WIDTH") (int 6) (id "DARKGREEN")))
+            (var "shift" (mod (call (id "int") (select (id "game") "scroll")) (int 40)))
+            (for_range "i" (int 0) (int 14)
+                (block
+                    (expr (call (id "DrawRectangle") (sub (mul (id "i") (int 40)) (id "shift")) (add (id "GROUND") (int 6)) (int 20) (int 10) (id "BROWN")))))
+
+            (expr (call (id "draw_bird") (id "game")))
+
+            (if (eq (select (id "game") "state") (id "PLAYING"))
+                (block
+                    (expr (call (id "centered") (call (id "FormatInt") (str "%d") (select (id "game") "score")) (int 40) (int 64) (id "WHITE")))))
+            (if (eq (select (id "game") "state") (id "READY"))
+                (block
+                    (expr (call (id "centered") (str "FLAPPY") (int 120) (int 56) (id "WHITE")))
+                    (expr (call (id "centered") (str "press SPACE or click to flap") (int 220) (int 22) (id "DARKBLUE")))))
+            (if (eq (select (id "game") "state") (id "DEAD"))
+                (block
+                    (expr (call (id "DrawRectangle") (int 60) (int 190) (sub (id "WIDTH") (int 120)) (int 210) (call (id "Fade") (id "BLACK") (float 0.55))))
+                    (expr (call (id "centered") (str "GAME OVER") (int 210) (int 44) (id "RED")))
+                    (expr (call (id "centered") (call (id "FormatInt") (str "score  %d") (select (id "game") "score")) (int 275) (int 30) (id "WHITE")))
+                    (expr (call (id "centered") (call (id "FormatInt") (str "best   %d") (select (id "game") "best")) (int 315) (int 30) (id "GOLD")))
+                    (expr (call (id "centered") (str "SPACE to try again") (int 360) (int 20) (id "LIGHTGRAY")))))))
+
+    (proc "main"
+        (block
+            (expr (call (id "SetTraceLogLevel") (id "LOG_NONE")))
+            (expr (call (id "InitWindow") (id "WIDTH") (id "HEIGHT") (str "funC flappy bird")))
+            (expr (call (id "SetTargetFPS") (int 60)))
+            (typed_var "game" (type "Game"))
+            (expr (call (id "reset") (address (id "game"))))
+            (while (not (call (id "WindowShouldClose")))
+                (block
+                    (expr (call (id "update") (address (id "game")) (call (id "GetFrameTime"))))
+                    (expr (call (id "BeginDrawing")))
+                    (expr (call (id "draw") (address (id "game"))))
+                    (expr (call (id "EndDrawing")))))
+            (expr (call (id "CloseWindow"))))))

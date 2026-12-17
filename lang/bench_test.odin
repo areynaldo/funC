@@ -1,3 +1,4 @@
+#+build !js
 // Parse speed on the larger examples, in every syntax. Off by default (it takes a while unoptimized):
 //   odin test lang -o:speed -define:BENCH=true -define:ODIN_TEST_NAMES=lang.bench_parse
 package lang

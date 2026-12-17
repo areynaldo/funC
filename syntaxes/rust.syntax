@@ -70,6 +70,7 @@ shr    = left ' >> ' right
 neg    = '-' operand
 not    = '!' operand
 id     = name
+caller     = '`' name
 str    = value:string
 int    = value:number
 float  = value:float
@@ -86,3 +87,7 @@ bit_not = '~' operand
 in     = left ' in ' right
 directive = '#[' name '(' arguments*', ' ')' ']' [' ' target]
 field  = name ': ' value
+
+# macros and metaprograms are attributes
+directive.macro = '#[macro]' [newline target]
+directive.meta = '#[meta]' [newline target]

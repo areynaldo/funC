@@ -4,16 +4,32 @@
     (const "CAPACITY" (int 5))
     (const "NAME_WIDTH" (int 10))
 
-    (enum "Kind" (member "Cat") (member "Dog") (member "Bird"))
+    (enum "Kind"
+        (member "Cat")
+        (member "Dog")
+        (member "Bird"))
 
-    (struct "Animal" (param "name" (type "string")) (param "kind" (type "Kind")) (param "age" (type "u8")) (param "weight" (type "f32")))
+    (struct "Animal"
+        (param "name" (type "string"))
+        (param "kind" (type "Kind"))
+        (param "age" (type "u8"))
+        (param "weight" (type "f32")))
 
-    (struct "Cat" (param "lives" (type "int")))
-    (struct "Dog" (param "tricks" (type "int")))
-    (struct "Bird" (param "wingspan" (type "f32")))
-    (union "Pet" (type "Cat") (type "Dog") (type "Bird"))
+    (struct "Cat"
+        (param "lives" (type "int")))
+    (struct "Dog"
+        (param "tricks" (type "int")))
+    (struct "Bird"
+        (param "wingspan" (type "f32")))
+    (union "Pet"
+        (type "Cat")
+        (type "Dog")
+        (type "Bird"))
 
-    (struct "Zoo" (param "animals" (array (id "CAPACITY") (type "Animal"))) (param "count" (type "int")) (param "fed_grams" (type "u64")))
+    (struct "Zoo"
+        (param "animals" (array (id "CAPACITY") (type "Animal")))
+        (param "count" (type "int"))
+        (param "fed_grams" (type "u64")))
 
     (proc "kind_name" (params (param "kind" (type "Kind"))) (type "string")
         (block

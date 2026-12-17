@@ -14,7 +14,7 @@ import "../lang"
 @(test)
 bench_pipeline :: proc(t: ^testing.T) {
 	when !#config(BENCH, false) do return
-	data, err := os.read_entire_file("examples/flappy/flappy.fodin", context.allocator)
+	data, err := os.read_entire_file("examples/flappy/flappy.func", context.allocator)
 	if err != nil do return
 	defer delete(data)
 	project := lang.Project{}
@@ -28,7 +28,7 @@ bench_pipeline :: proc(t: ^testing.T) {
 	for _ in 0 ..< N {
 		lang.tree_reset(&tree)
 		start := time.now()
-		root, diagnostics := lang.parse(&tree, lang.find_syntax("odin"), source)
+		root, diagnostics := lang.parse(&tree, lang.find_syntax("func"), source)
 		phases[0] += time.since(start)
 		start = time.now()
 		program := expand(&tree, root, &project, &diagnostics)

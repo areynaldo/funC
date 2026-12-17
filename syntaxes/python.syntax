@@ -22,7 +22,7 @@ type.f64 = float
 
 file   = 'package(' package:string ')' declarations*line
 import = 'import(' path:string ')'
-var    = name ' := ' value
+var    = 'var ' name '=' value
 assign = target ' = ' value
 proc   = 'def ' name '(' parameters*', ' ')' [' -> ' result] body
 param  = name ': ' type
@@ -50,6 +50,7 @@ mod    = left ' % ' right
 neg    = '-' operand
 not    = 'not ' operand
 id     = name
+caller     = '`' name
 str    = value:string
 int    = value:number
 float = value:float
@@ -97,3 +98,7 @@ shl    = left ' << ' right
 shr    = left ' >> ' right
 bit_not = '~' operand
 directive = '@' name '(' arguments*', ' ')' [' ' target]
+
+# macros and metaprograms are decorators
+directive.macro = '@macro' [newline target]
+directive.meta = '@meta' [newline target]
