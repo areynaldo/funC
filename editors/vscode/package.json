@@ -44,7 +44,7 @@
     "commands": [
       {
         "command": "funC.openView",
-        "title": "funC: Switch View Syntax…",
+        "title": "funC: Switch View Syntax\u00e2\u20ac\u00a6",
         "icon": "$(preview)"
       },
       {
@@ -74,6 +74,14 @@
       {
         "command": "funC.viewAs.lisp",
         "title": "funC: View as Lisp"
+      },
+      {
+        "command": "funC.viewAs.go",
+        "title": "funC: View as Go"
+      },
+      {
+        "command": "funC.viewAs.rust",
+        "title": "funC: View as Rust"
       }
     ],
     "menus": {
@@ -115,6 +123,14 @@
         },
         {
           "command": "funC.viewAs.lisp",
+          "when": "resourceExtname == .func || resourceScheme == funcview"
+        },
+        {
+          "command": "funC.viewAs.go",
+          "when": "resourceExtname == .func || resourceScheme == funcview"
+        },
+        {
+          "command": "funC.viewAs.rust",
           "when": "resourceExtname == .func || resourceScheme == funcview"
         }
       ]

@@ -7,7 +7,7 @@ const vscode = require("vscode");
 const { LanguageClient } = require("vscode-languageclient/node");
 
 const SCHEME = "funcview";
-const BUILTIN_VIEWS = ["odin", "lua", "python", "c", "haskell", "lisp"]; // the ones with their own command
+const BUILTIN_VIEWS = ["odin", "lua", "python", "go", "rust", "c", "haskell", "lisp"]; // the ones with their own command
 
 let client;
 let views = []; // {name, title, extension}, every syntax except the tree itself
@@ -187,7 +187,7 @@ function activate(context) {
 		"funC",
 		{ command },
 		{
-			documentSelector: [{ language: "funC" }, { language: "funC-syntax" }, { language: "funC-view" }, { scheme: SCHEME }],
+			documentSelector: [{ language: "funC" }, { language: "funC-syntax" }, { language: "funC-view" }, { scheme: SCHEME }, { pattern: "**/func.project" }],
 			initializationOptions: { syntaxDirectories: syntaxDirectories() },
 		},
 	);
