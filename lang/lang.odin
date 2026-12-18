@@ -60,6 +60,7 @@ Node_Kind :: enum u8 {
 	ForRange, // `for i in 0..<n`
 	ForRangeInclusive, // `for i in 0..=n`
 	ForEach, // `for x in array`
+	ForEachPair, // `for value, index in array` and `for key, value in map`
 	If,
 	While,
 	TypeSwitch, // `switch shape in union_value`, before Switch: its subject would read as `shape in union_value`
@@ -105,6 +106,7 @@ Node_Kind :: enum u8 {
 	CompositeLiteral, // `Point{1, 2}`, before Identifier: it starts with a name too
 	// the types that can stand where an expression does come after CompositeLiteral: `[2]int{1, 2}` is a
 	// literal, not the type `[2]int` followed by something
+	MapType, // `map[string]int`
 	DynamicArrayType, // before ArrayType: `[dynamic]int` would read as an array whose length is `dynamic`
 	ArrayType,
 	SoaArrayType, // `#soa[N]Point`: one array per field instead of an array of structs
@@ -280,18 +282,18 @@ EXPRESSION :: BINARY + UNARY + bit_set[Node_Kind] {
 	.ProcedureLiteral, .FunctionCall, .Selector, .Index, .SliceExpression, .Dereference, .OrReturn, .CompositeLiteral,
 	.CallerName, .Identifier, .StringLiteral, .FloatLiteral, .IntegerLiteral,
 }
-TYPE :: bit_set[Node_Kind]{.Type, .PolymorphicType, .ArrayType, .SoaArrayType, .SliceType, .DynamicArrayType, .PointerType, .ProcedureType, .TupleType}
+TYPE :: bit_set[Node_Kind]{.Type, .PolymorphicType, .ArrayType, .SoaArrayType, .SliceType, .DynamicArrayType, .MapType, .PointerType, .ProcedureType, .TupleType}
 // what `return` takes: a value, or several
 RETURN_VALUE :: EXPRESSION + bit_set[Node_Kind]{.Tuple}
 // the types that start with something no expression starts with, so they can stand where an
 // expression does: `make([]int, 4)`, `case []int:`. A plain `Type` is a name, which reads as an Identifier
-TYPE_ARGUMENT :: bit_set[Node_Kind]{.ArrayType, .SoaArrayType, .SliceType, .DynamicArrayType, .PointerType, .ProcedureType}
+TYPE_ARGUMENT :: bit_set[Node_Kind]{.ArrayType, .SoaArrayType, .SliceType, .DynamicArrayType, .MapType, .PointerType, .ProcedureType}
 EXPRESSION_OR_TYPE :: EXPRESSION + TYPE_ARGUMENT
 // Unparsed is allowed where whole lines are: syntaxes with an Unparsed rule (like .func) can read it back
 STATEMENT :: bit_set[Node_Kind] {
 	.Unparsed, .Directive, .VariableDeclaration, .TypedVariable, .MultiVariable, .NoBoundsCheck,
 	.Assignment, .MultiAssignment, .AddAssignment, .SubtractAssignment, .MultiplyAssignment, .DivideAssignment,
-	.ForRange, .ForRangeInclusive, .ForEach, .If, .While, .TypeSwitch, .Switch,
+	.ForRange, .ForRangeInclusive, .ForEach, .ForEachPair, .If, .While, .TypeSwitch, .Switch,
 	.Break, .Continue, .Defer, .Return, .ExpressionStatement,
 }
 DECLARATION :: bit_set[Node_Kind] {
@@ -304,7 +306,7 @@ PRIMARY :: bit_set[Node_Kind]{.TupleType, .ProcedureLiteral, .CompositeLiteral, 
 LITERAL_ELEMENT :: EXPRESSION + bit_set[Node_Kind]{.FieldInit}
 // statements whose expressions are followed by a `{`: a name there is not the start of a composite literal
 // (`if x == y {` would read as `y{...}`), like in Odin
-CLAUSE :: bit_set[Node_Kind]{.If, .While, .ForRange, .ForRangeInclusive, .ForEach, .Switch, .TypeSwitch}
+CLAUSE :: bit_set[Node_Kind]{.If, .While, .ForRange, .ForRangeInclusive, .ForEach, .ForEachPair, .Switch, .TypeSwitch}
 
 // how tightly an expression binds, the same in every syntax: `a + b * c` is `a + (b * c)`.
 // Syntax files only spell operators; where a syntax needs parentheses follows from this (see compile_syntax)
@@ -393,6 +395,8 @@ KIND_NAMES := [Node_Kind]string {
 	.SliceExpression     = "slice_of",
 	.Dereference         = "deref",
 	.OrReturn            = "or_return",
+	.MapType             = "map_type",
+	.ForEachPair         = "for_pair",
 	.ProcedureLiteral    = "proc_literal",
 	.Or                  = "or",
 	.And                 = "and",
@@ -496,6 +500,8 @@ FIELDS := #partial [Node_Kind][]Field {
 	.SliceExpression     = {{"base", .Child, 0, EXPRESSION, false}, {"low", .Child, 1, EXPRESSION, true}, {"high", .Child, 2, EXPRESSION, true}},
 	.Dereference         = {{"operand", .Child, 0, EXPRESSION, false}},
 	.OrReturn            = {{"operand", .Child, 0, EXPRESSION, false}},
+	.MapType             = {{"key", .Child, 0, TYPE, false}, {"value", .Child, 1, TYPE, false}},
+	.ForEachPair         = {{"variables", .List, 0, {.Identifier}, false}, {"collection", .Child, 1, EXPRESSION, false}, {"body", .Child, 2, {.Block}, false}},
 	.ProcedureLiteral    = {
 		{"parameters", .List, 0, {.Parameter}, false},
 		{"result", .Child, 2, TYPE, true},

@@ -83,6 +83,7 @@ bit_set = 'bitset ' name '<' element '>' ';'
 poly   = '$' name
 soa_array = 'Soa<' length ', ' element '>'
 proc_literal = 'fn(' parameters*', ' ')' [' -> ' result] ' ' body
+map_type = 'HashMap<' key ', ' value '>'
 proc_type = 'fn(' parameters*', ' ')' [' -> ' result]
 no_bounds_check = 'unsafe ' body
 defer  = 'defer ' statement

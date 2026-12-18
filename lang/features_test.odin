@@ -243,7 +243,7 @@ test_memory_errors :: proc(t: ^testing.T) {
 		"expected the capacity (an integer) or an allocator, not `string`",
 		"`make` needs the length of the slice, like `make([]int, 8)`",
 		"expected the length (an integer) or an allocator, not `Allocator`",
-		"`make` builds a slice or a dynamic array, like `make([]int, 8)`, not `int`",
+		"`make` builds a slice, a dynamic array or a map, like `make([]int, 8)`, not `int`",
 		"an `Allocator` is expected here, not `int`",
 		"an `Allocator` is expected here, not `int`",
 		"the size of an arena is an integer, not `string`",

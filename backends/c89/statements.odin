@@ -62,9 +62,20 @@ statement :: proc(generator: ^Generator, statement_node: lang.Node_Id, opened: ^
 		block(generator, first)
 		generator.bounds_checks = saved
 	case .Assignment:
-		line(generator, "%s = %s;", value(generator, first, true), value(generator, second, true))
+		if map_type := map_element_target(tree, first); map_type != 0 {
+			base, key := lang.Node_Id(tree.nodes[first].slots[0]), lang.Node_Id(tree.nodes[first].slots[1])
+			line(generator, "%s(&%s, %s, %s);", map_function(generator, map_type, "set"), value(generator, base), value(generator, key, true), value(generator, second, true))
+		} else do line(generator, "%s = %s;", value(generator, first, true), value(generator, second, true))
 	case .AddAssignment, .SubtractAssignment, .MultiplyAssignment, .DivideAssignment:
-		line(generator, "%s %s %s;", value(generator, first, true), C_OPERATORS[node.kind], value(generator, second, true))
+		if map_type := map_element_target(tree, first); map_type != 0 {
+			// `m[k] += 1` reads the value (zero if the key is new), changes it and stores it back
+			base, key := lang.Node_Id(tree.nodes[first].slots[0]), lang.Node_Id(tree.nodes[first].slots[1])
+			operator := C_OPERATORS[node.kind][:1]
+			line(generator, "%s(&%s, %s, %s %s %s);", map_function(generator, map_type, "set"), value(generator, base), value(generator, key, true),
+				value(generator, first, true), operator, value(generator, second, true))
+		} else do line(generator, "%s %s %s;", value(generator, first, true), C_OPERATORS[node.kind], value(generator, second, true))
+	case .ForEachPair:
+		pair_loop(generator, statement_node)
 	case .If:
 		line(generator, "if (%s)", value(generator, first, true))
 		block(generator, second)
@@ -118,7 +129,7 @@ local_variable :: proc(generator: ^Generator, declaration: lang.Node_Id) {
 		line(generator, "%s%s = %s;", c_type(generator, type), name, text)
 	} else {
 		#partial switch lang.underlying_kind(tree, type) {
-		case .Array, .Soa_Array, .Slice, .Dynamic_Array, .Allocator, .Struct, .Union:
+		case .Array, .Soa_Array, .Slice, .Dynamic_Array, .Map, .Allocator, .Struct, .Union, .Tuple:
 			generator.uses_string = true
 			line(generator, "%s%s;", c_type(generator, type), name)
 			line(generator, "memset(&%s, 0, sizeof %s);", name, name)
@@ -420,4 +431,60 @@ or_return_statement :: proc(generator: ^Generator, statement_node, or_node: lang
 	case:
 		opened^ += 1 + count // the names it declares live to the end of the block, and so does this scope
 	}
+}
+
+// the map type when `target` is `m[k]`, else 0
+map_element_target :: proc(tree: ^lang.Tree, target: lang.Node_Id) -> lang.Type {
+	if tree.nodes[target].kind != .Index do return 0
+	base := lang.underlying(tree, tree.types[lang.Node_Id(tree.nodes[target].slots[0])])
+	return lang.type_kind(tree, base) == .Map ? base : 0
+}
+
+// `for value, index in items` and `for key, value in map`
+pair_loop :: proc(generator: ^Generator, loop: lang.Node_Id) {
+	tree := generator.tree
+	node := tree.nodes[loop]
+	names := lang.list_items(tree, node.slots[0])
+	collection, body := lang.Node_Id(node.slots[1]), lang.Node_Id(node.slots[2])
+	collection_type := lang.underlying(tree, tree.types[collection])
+	entry := tree.type_entries[collection_type]
+	first_name, second_name := c_name(generator, tree.nodes[names[0]].atom), c_name(generator, tree.nodes[names[1]].atom)
+	line(generator, "{{")
+	generator.indentation += 1
+	prologue := make([dynamic]string, generator.temporary)
+	skip_empty := ""
+	if entry.kind == .Map {
+		line(generator, "%sfunC_items = %s;", c_type(generator, collection_type), value(generator, collection, true))
+		line(generator, "long funC_index;")
+		line(generator, "for (funC_index = 0; funC_index < funC_items.capacity; funC_index++)")
+		// the declarations come first (C89); a slot that holds nothing is skipped right after
+		append(&prologue, temporary(generator, "%s%s = funC_items.keys[funC_index];", c_type(generator, lang.Type(entry.count)), first_name))
+		append(&prologue, temporary(generator, "%s%s = funC_items.values[funC_index];", c_type(generator, entry.element), second_name))
+		skip_empty = "if (funC_items.state[funC_index] != 1) continue;"
+	} else {
+		if entry.kind == .Array {
+			#partial switch tree.nodes[collection].kind {
+			case .Identifier, .Selector, .Index, .Dereference:
+				line(generator, "%s*funC_items = &%s;", c_type(generator, collection_type), value(generator, collection))
+			case:
+				line(generator, "%sfunC_copy = %s;", c_type(generator, collection_type), value(generator, collection, true))
+				line(generator, "%s*funC_items = &funC_copy;", c_type(generator, collection_type))
+			}
+			line(generator, "long funC_index;")
+			line(generator, "for (funC_index = 0; funC_index < %dL; funC_index++)", entry.count)
+			append(&prologue, temporary(generator, "%s%s = funC_items->data[funC_index];", c_type(generator, tree.types[names[0]]), first_name))
+		} else {
+			line(generator, "%sfunC_items = %s;", c_type(generator, collection_type), value(generator, collection, true))
+			line(generator, "long funC_index;")
+			line(generator, "for (funC_index = 0; funC_index < funC_items.length; funC_index++)")
+			use := entry.kind == .String ? "(unsigned char)funC_items.data[funC_index]" : "funC_items.data[funC_index]"
+			append(&prologue, temporary(generator, "%s%s = %s;", c_type(generator, tree.types[names[0]]), first_name, use))
+		}
+		append(&prologue, temporary(generator, "%s%s = (%s)funC_index;", c_type(generator, lang.TYPE_I32), second_name, c_type_name(generator, lang.TYPE_I32)))
+	}
+	append(&prologue, temporary(generator, "(void)%s;", first_name), temporary(generator, "(void)%s;", second_name))
+	if skip_empty != "" do append(&prologue, skip_empty)
+	loop_body(generator, body, ..prologue[:])
+	generator.indentation -= 1
+	line(generator, "}}")
 }

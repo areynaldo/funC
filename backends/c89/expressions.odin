@@ -118,6 +118,9 @@ binary_value :: proc(generator: ^Generator, expression: lang.Node_Id, bare: bool
 	operand_kind := lang.underlying_kind(tree, tree.types[left_id])
 	#partial switch node.kind {
 	case .In:
+		if map_type := lang.underlying(tree, tree.types[right_id]); lang.type_kind(tree, map_type) == .Map {
+			return temporary(generator, "%s(%s, %s)", map_function(generator, map_type, "has"), right, left)
+		}
 		return temporary(generator, "((%s & (1UL << %s)) != 0)", right, left)
 	case .Subtract:
 		if operand_kind == .Bit_Set do return temporary(generator, "%s%s & ~%s%s", open, left, right, close)
@@ -187,6 +190,12 @@ index_value :: proc(generator: ^Generator, expression: lang.Node_Id) -> string {
 			return temporary(generator, "(*%s(%s, (long)%s))", slice_element_helper(generator, collection), value(generator, base, true), value(generator, index, true))
 		}
 		return temporary(generator, "%s.data[%s]", value(generator, base), value(generator, index, true))
+	case .Map:
+		// a lookup: the value, or a zero one; the two results of `v, ok := m[k]` when the tree says so
+		if lang.type_kind(tree, tree.types[expression]) == .Tuple {
+			return temporary(generator, "%s(%s, %s)", map_lookup_helper(generator, collection, tree.types[expression]), value(generator, base, true), value(generator, index, true))
+		}
+		return temporary(generator, "%s(%s, %s)", map_function(generator, collection, "get"), value(generator, base, true), value(generator, index, true))
 	case .String:
 		if generator.bounds_checks do return temporary(generator, "%s(%s, (long)%s)", string_at_helper(generator), value(generator, base, true), value(generator, index, true))
 		return temporary(generator, "((unsigned char)%s.data[%s])", value(generator, base), value(generator, index, true))
@@ -304,7 +313,7 @@ builtin_value :: proc(generator: ^Generator, call: lang.Node_Id) -> string {
 	case "len":
 		#partial switch tree.type_entries[collection].kind {
 		case .Array, .Soa_Array:     return temporary(generator, "%dL", tree.type_entries[collection].count)
-		case .Slice, .Dynamic_Array, .String: return temporary(generator, "%s.length", value(generator, arguments[0]))
+		case .Slice, .Dynamic_Array, .Map, .String: return temporary(generator, "%s.length", value(generator, arguments[0]))
 		}
 		return "0L"
 	case "cap":
@@ -314,6 +323,10 @@ builtin_value :: proc(generator: ^Generator, call: lang.Node_Id) -> string {
 		return temporary(generator, "((%s)%s(%s, sizeof(%s)))", c_type_name(generator, pointer), allocate_helper(generator), allocator_argument(generator, arguments, 1), c_type_name(generator, lang.type_element(tree, pointer)))
 	case "make":
 		made := lang.underlying(tree, tree.types[call])
+		if tree.type_entries[made].kind == .Map {
+			allocator := len(arguments) > 1 ? value(generator, arguments[1], true) : temporary(generator, "%s()", heap_allocator_helper(generator))
+			return temporary(generator, "%s(%s)", map_function(generator, made, "make"), allocator)
+		}
 		if tree.type_entries[made].kind == .Dynamic_Array {
 			// make([dynamic]T, capacity?, allocator?)
 			capacity := len(arguments) > 1 && tree.types[arguments[1]] != lang.TYPE_ALLOCATOR ? value(generator, arguments[1], true) : "0L"
@@ -324,7 +337,13 @@ builtin_value :: proc(generator: ^Generator, call: lang.Node_Id) -> string {
 		return temporary(generator, "%s(%s, %s)", make_slice_helper(generator, made), value(generator, arguments[1], true), allocator_argument(generator, arguments, 2))
 	case "free":
 		return temporary(generator, "%s(%s, %s)", release_helper(generator), allocator_argument(generator, arguments, 1), value(generator, arguments[0], true))
+	case "delete_key":
+		pointed := lang.underlying(tree, lang.type_element(tree, lang.underlying(tree, tree.types[arguments[0]])))
+		return temporary(generator, "%s(%s, %s)", map_function(generator, pointed, "remove"), value(generator, arguments[0], true), value(generator, arguments[1], true))
 	case "delete":
+		if tree.type_entries[collection].kind == .Map {
+			return temporary(generator, "%s(&%s)", map_function(generator, collection, "delete"), value(generator, arguments[0]))
+		}
 		if tree.type_entries[collection].kind == .Dynamic_Array {
 			return temporary(generator, "%s(%s.allocator, %s.data)", release_helper(generator), value(generator, arguments[0]), value(generator, arguments[0]))
 		}
@@ -345,6 +364,9 @@ builtin_value :: proc(generator: ^Generator, call: lang.Node_Id) -> string {
 	case "pop":
 		return temporary(generator, "%s(%s)", pop_helper(generator, collection), value(generator, arguments[0], true))
 	case "clear":
+		if pointed := lang.underlying(tree, lang.type_element(tree, lang.underlying(tree, tree.types[arguments[0]]))); lang.type_kind(tree, pointed) == .Map {
+			return temporary(generator, "%s(%s)", map_function(generator, pointed, "clear"), value(generator, arguments[0], true))
+		}
 		return temporary(generator, "(%s->length = 0)", value(generator, arguments[0]))
 	case "heap_allocator":
 		return temporary(generator, "%s()", heap_allocator_helper(generator))

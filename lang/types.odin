@@ -31,6 +31,7 @@ Type_Kind :: enum u8 {
 	Soa_Array, // a struct's fields each in an array of their own
 	Slice,
 	Dynamic_Array, // a slice that grows: data, length, capacity and the allocator it grows with
+	Map, // keys and values in arrays of their own, found by hashing: `element` is the value type, `count` the key type
 	Pointer,
 	Procedure,
 	Tuple, // what a procedure with several results gives back: the types are kept like a procedure's parameters
@@ -198,6 +199,11 @@ write_type :: proc(tree: ^Tree, builder: ^strings.Builder, type: Type) {
 	case .Soa_Array:         fmt.sbprintf(builder, "#soa[%d]", entry.count); write_type(tree, builder, entry.element)
 	case .Slice:             strings.write_string(builder, "[]"); write_type(tree, builder, entry.element)
 	case .Dynamic_Array:     strings.write_string(builder, "[dynamic]"); write_type(tree, builder, entry.element)
+	case .Map:
+		strings.write_string(builder, "map[")
+		write_type(tree, builder, Type(entry.count))
+		strings.write_string(builder, "]")
+		write_type(tree, builder, entry.element)
 	case .Pointer:           strings.write_string(builder, "^"); write_type(tree, builder, entry.element)
 	case .Procedure:
 		strings.write_string(builder, "proc(")

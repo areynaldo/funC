@@ -16,7 +16,7 @@ INTEGER_MAXIMUM := [Type_Kind]i64 {
 	.I32 = 2147483647, .I16 = 32767, .I8 = 127, .I64 = max(i64),
 	.U8 = 255, .U16 = 65535, .U32 = 4294967295, .U64 = max(i64),
 	.Invalid = 0, .None = 0, .Nil = 0, .Bool = 0, .F32 = 0, .F64 = 0, .String = 0, .CString = 0, .RawPtr = 0, .Allocator = 0, .Tuple = 0,
-	.Array = 0, .Soa_Array = 0, .Slice = 0, .Dynamic_Array = 0, .Pointer = 0, .Procedure = 0, .Struct = 0, .Union = 0, .Enum = 0, .Bit_Set = 0, .Distinct = 0,
+	.Array = 0, .Soa_Array = 0, .Slice = 0, .Dynamic_Array = 0, .Map = 0, .Pointer = 0, .Procedure = 0, .Struct = 0, .Union = 0, .Enum = 0, .Bit_Set = 0, .Distinct = 0,
 }
 
 ARITHMETIC :: bit_set[Node_Kind] {
@@ -203,6 +203,12 @@ arithmetic_type :: proc(checker: ^Checker, expression: Node_Id, kind: Node_Kind,
 		operation, ok = "`and`", left == TYPE_BOOL
 		if kind == .Or do operation = "`or`"
 	case .In:
+		if right_kind == .Map {
+			if key := Type(tree.type_entries[underlying(tree, right)].count); !compatible(key, left) {
+				type_error(checker, expression, "this map is keyed by %s, not %s", phrase(checker, key), phrase(checker, left))
+			}
+			return TYPE_BOOL
+		}
 		if left_kind != .Enum || right_kind != .Bit_Set || type_element(tree, underlying(tree, right)) != left {
 			type_error(checker, expression, "`in` needs a member and the bit_set of its enum, got %s and %s", phrase(checker, left), phrase(checker, right))
 		}
@@ -323,11 +329,19 @@ index_type :: proc(checker: ^Checker, expression: Node_Id, allow_soa: bool) -> T
 	node := tree.nodes[expression]
 	base, index := Node_Id(node.slots[0]), Node_Id(node.slots[1])
 	collection := check_value(checker, base)
+	entry := tree.type_entries[underlying(tree, collection)]
+	if entry.kind == .Map {
+		key := Type(entry.count)
+		position := check_value(checker, index, key)
+		if !assignable(checker, key, index, position) {
+			type_error(checker, index, "this map is keyed by %s, not %s", phrase(checker, key), phrase(checker, position))
+		}
+		return entry.element
+	}
 	position := check_value(checker, index, TYPE_I32)
 	if !is_integer(underlying_kind(tree, position)) && position != TYPE_INVALID {
 		type_error(checker, index, "an index must be an integer, not %s", phrase(checker, position))
 	}
-	entry := tree.type_entries[underlying(tree, collection)]
 	#partial switch entry.kind {
 	case .Array, .Soa_Array:
 		if value, ok := constant_integer(checker, index); ok && (value < 0 || value >= i64(entry.count)) {
@@ -339,6 +353,8 @@ index_type :: proc(checker: ^Checker, expression: Node_Id, allow_soa: bool) -> T
 		}
 		return entry.element
 	case .Slice, .Dynamic_Array:
+		return entry.element
+	case .Map:
 		return entry.element
 	case .String: // its bytes
 		return Type(Type_Kind.U8)
@@ -633,6 +649,11 @@ check_builtin :: proc(checker: ^Checker, call: Node_Id, name: string) -> Type {
 		check_allocator(checker, first)
 		return TYPE_NONE
 	case "append", "pop", "clear", "reserve", "resize", "inject_at", "ordered_remove", "unordered_remove":
+		if name == "clear" {
+			// a map is emptied too
+			pointer := check_value(checker, first)
+			if underlying_kind(tree, pointer) == .Pointer && type_kind(tree, underlying(tree, type_element(tree, underlying(tree, pointer)))) == .Map do return TYPE_NONE
+		}
 		array := check_dynamic_pointer(checker, first, name)
 		element := type_element(tree, array)
 		// `reserve(&a, n)`, `ordered_remove(&a, i)`: a count or an index, an integer
@@ -675,7 +696,7 @@ check_builtin :: proc(checker: ^Checker, call: Node_Id, name: string) -> Type {
 		}
 	case "len":
 		#partial switch kind {
-		case .Array, .Soa_Array, .Slice, .Dynamic_Array, .String, .Invalid:
+		case .Array, .Soa_Array, .Slice, .Dynamic_Array, .Map, .String, .Invalid:
 		case: type_error(checker, first, "%s has no length", phrase(checker, type))
 		}
 		return TYPE_I32
@@ -686,12 +707,23 @@ check_builtin :: proc(checker: ^Checker, call: Node_Id, name: string) -> Type {
 		if kind != .Pointer && kind != .Invalid do type_error(checker, first, "`free` takes a pointer, not %s", phrase(checker, type))
 		if len(arguments) == 2 do check_allocator(checker, arguments[1])
 	case "delete":
-		if kind != .Slice && kind != .Dynamic_Array && kind != .Invalid {
-			type_error(checker, first, "`delete` takes a slice or a dynamic array, not %s", phrase(checker, type))
+		if kind != .Slice && kind != .Dynamic_Array && kind != .Map && kind != .Invalid {
+			type_error(checker, first, "`delete` takes a slice, a dynamic array or a map, not %s", phrase(checker, type))
 		}
 		if len(arguments) == 2 {
-			if kind == .Dynamic_Array do type_error(checker, arguments[1], "a dynamic array remembers the allocator it was made with")
+			if kind == .Dynamic_Array || kind == .Map do type_error(checker, arguments[1], "a dynamic array remembers the allocator it was made with")
 			else do check_allocator(checker, arguments[1])
+		}
+	case "delete_key":
+		map_type := kind == .Pointer ? underlying(tree, type_element(tree, underlying(tree, type))) : TYPE_INVALID
+		if type_kind(tree, map_type) != .Map {
+			if type != TYPE_INVALID do type_error(checker, first, "`delete_key` takes a pointer to a map, like `&scores`")
+			check_value(checker, arguments[1])
+			break
+		}
+		key := Type(tree.type_entries[map_type].count)
+		if have := check_value(checker, arguments[1], key); !assignable(checker, key, arguments[1], have) {
+			type_error(checker, arguments[1], "this map is keyed by %s, not %s", phrase(checker, key), phrase(checker, have))
 		}
 	case "incl", "excl":
 		set := kind == .Pointer ? underlying(tree, type_element(tree, underlying(tree, type))) : TYPE_INVALID
@@ -713,8 +745,17 @@ check_make :: proc(checker: ^Checker, type_argument: Node_Id, rest: []Node_Id) -
 	tree := checker.tree
 	type := resolve_type_argument(checker, type_argument)
 	kind := type_kind(tree, type)
+	if kind == .Map {
+		// `make(map[string]int)`, with an allocator if it is not the heap
+		for argument in rest {
+			if have := check_value(checker, argument); have != TYPE_ALLOCATOR && have != TYPE_INVALID {
+				type_error(checker, argument, "the only thing a map is made with is an allocator, not %s", phrase(checker, have))
+			}
+		}
+		return type
+	}
 	if kind != .Slice && kind != .Dynamic_Array && type != TYPE_INVALID {
-		type_error(checker, type_argument, "`make` builds a slice or a dynamic array, like `make([]int, 8)`, not %s", phrase(checker, type))
+		type_error(checker, type_argument, "`make` builds a slice, a dynamic array or a map, like `make([]int, 8)`, not %s", phrase(checker, type))
 		type = TYPE_INVALID
 	}
 	if kind == .Slice && len(rest) == 0 && type != TYPE_INVALID {
@@ -826,4 +867,9 @@ conversion_allowed :: proc(tree: ^Tree, have, target: Type) -> bool {
 	return have == target || underlying(tree, have) == underlying(tree, target) ||
 		(is_numeric(from) && is_numeric(to)) || (from == .Enum && is_integer(to)) || (is_integer(from) && to == .Enum) ||
 		(from == .RawPtr && to == .Pointer) || (from == .Pointer && to == .RawPtr) || (from == .Pointer && to == .Pointer) || have == TYPE_INVALID || target == TYPE_INVALID
+}
+
+// what a map can be keyed by: things that are equal bit for bit, or strings
+hashable :: proc(kind: Type_Kind) -> bool {
+	return is_integer(kind) || kind == .Bool || kind == .Enum || kind == .String
 }

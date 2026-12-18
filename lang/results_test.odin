@@ -150,3 +150,48 @@ main :: proc() {
 }`)
 	testing.expect_value(t, len(missing_return), 1)
 }
+
+@(test)
+test_maps_check :: proc(t: ^testing.T) {
+	good := messages_of(`package main
+main :: proc() {
+    scores := make(map[string]int)
+    scores["ann"] = 1
+    scores["ann"] += 2
+    v, ok := scores["ann"]
+    if "ann" in scores {
+        delete_key(&scores, "ann")
+    }
+    for key, value in scores {
+        n := len(key) + value
+    }
+    items := []int{1, 2}
+    for value, index in items {
+        n := value + index
+    }
+    clear(&scores)
+    delete(scores)
+}`)
+	testing.expect_value(t, len(good), 0)
+
+	bad_key := messages_of(`package main
+main :: proc() {
+    m: map[f64]int
+}`)
+	testing.expect(t, len(bad_key) == 1 && strings.contains(bad_key[0], "keyed by"), strings.join(bad_key, "; ", context.temp_allocator))
+
+	wrong_key := messages_of(`package main
+main :: proc() {
+    m := make(map[string]int)
+    m[1] = 2
+}`)
+	testing.expect(t, len(wrong_key) >= 1 && strings.contains(wrong_key[0], "keyed by"), strings.join(wrong_key, "; ", context.temp_allocator))
+
+	field := messages_of(`package main
+P :: struct {x: int}
+main :: proc() {
+    m := make(map[int]P)
+    m[1].x = 2
+}`)
+	testing.expect_value(t, len(field), 1)
+}

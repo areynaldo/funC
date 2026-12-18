@@ -37,7 +37,7 @@ c_type :: proc(generator: ^Generator, type: lang.Type) -> string {
 	#partial switch entry.kind {
 	case .Allocator, .String, .I64, .U64, .I32, .U32:
 		define_type(generator, type)
-	case .Array, .Soa_Array, .Slice, .Dynamic_Array, .Procedure, .Tuple, .Struct, .Union, .Enum:
+	case .Array, .Soa_Array, .Slice, .Dynamic_Array, .Map, .Procedure, .Tuple, .Struct, .Union, .Enum:
 		define_type(generator, type)
 		return temporary(generator, "%s ", mangled_name(generator, type))
 	case .Pointer:
@@ -73,6 +73,7 @@ mangled_name :: proc(generator: ^Generator, type: lang.Type) -> string {
 	case .Array:      return temporary(generator, "Array_%d_%s", entry.count, mangled_name(generator, entry.element))
 	case .Soa_Array:  return temporary(generator, "Soa_%d_%s", entry.count, mangled_name(generator, entry.element))
 	case .Slice:      return temporary(generator, "Slice_%s", mangled_name(generator, entry.element))
+	case .Map:        return temporary(generator, "Map_%s_%s", mangled_name(generator, lang.Type(entry.count)), mangled_name(generator, entry.element))
 	case .Tuple:
 		builder := strings.builder_make(generator.temporary)
 		strings.write_string(&builder, "Tuple")
@@ -99,7 +100,7 @@ define_type :: proc(generator: ^Generator, type: lang.Type) {
 	tree := generator.tree
 	entry := tree.type_entries[type]
 	#partial switch entry.kind {
-	case .Array, .Soa_Array, .Slice, .Dynamic_Array, .Procedure, .Tuple, .Struct, .Union, .Enum, .Allocator, .String, .I64, .U64, .I32, .U32:
+	case .Array, .Soa_Array, .Slice, .Dynamic_Array, .Map, .Procedure, .Tuple, .Struct, .Union, .Enum, .Allocator, .String, .I64, .U64, .I32, .U32:
 	case:
 		return
 	}
@@ -122,6 +123,11 @@ define_type :: proc(generator: ^Generator, type: lang.Type) {
 		c_type(generator, lang.TYPE_ALLOCATOR) // its typedef comes first
 		// what a slice has, then how much room there is and where more comes from; all zero is an empty array
 		fmt.sbprintf(out, "typedef struct {{ %sdata; long length; long capacity; funC_Allocator allocator; }} %s;\n", pointer_to(generator, c_type(generator, entry.element)), name)
+	case .Map:
+		c_type(generator, lang.TYPE_ALLOCATOR)
+		// three arrays and how many slots are taken: `state` is 0 for a free slot, 1 for a key, 2 for one that was removed
+		fmt.sbprintf(out, "typedef struct {{ %skeys; %svalues; unsigned char *state; long length; long used; long capacity; funC_Allocator allocator; }} %s;\n",
+			pointer_to_text(c_type(generator, lang.Type(entry.count))), pointer_to_text(c_type(generator, entry.element)), name)
 	case .String:
 		// what Odin's string is: where the bytes are and how many. They need no 0 after them
 		strings.write_string(out, "typedef struct {\n    const char *data;\n    long length;\n} funC_String;\n")
@@ -651,4 +657,10 @@ tuple_helper :: proc(generator: ^Generator, type: lang.Type) -> string {
 	}
 	text := temporary(generator, "static %s %s(%s)\n{{\n    %s made;\n%s    return made;\n}}\n", c_type_name(generator, type), function, strings.join(parameters[:], ", ", generator.temporary), c_type_name(generator, type), strings.to_string(body))
 	return helper(generator, function, text)
+}
+
+// "long *" from "long ": the type a pointer to it is written with, for a struct member
+pointer_to_text :: proc(base: string) -> string {
+	trimmed := strings.trim_right(base, " ")
+	return strings.has_suffix(trimmed, "*") ? strings.concatenate({trimmed, "*"}, context.temp_allocator) : strings.concatenate({trimmed, " *"}, context.temp_allocator)
 }

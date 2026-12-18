@@ -36,6 +36,7 @@ array = '[' length ']' element
 soa_array = '#soa[' length ']' element
 slice = '[]' element
 dynamic_array = '[dynamic]' element
+map_type = 'map[' key ']' value
 pointer = '^' element
 proc_literal = 'proc(' parameters*', ' ')' [' -> ' result] ' ' body
 proc_type = 'proc(' parameters*', ' ')' [' -> ' result]
@@ -50,6 +51,7 @@ while  = 'for ' condition ' ' body
 for_range = 'for ' variable ' in ' from '..<' to ' ' body
 for_through = 'for ' variable ' in ' from '..=' to ' ' body
 for_each = 'for ' variable ' in ' collection ' ' body
+for_pair = 'for ' variables*', ' ' in ' collection ' ' body
 type_switch = 'switch ' binding ' in ' subject ' {' cases*line newline '}'
 switch = 'switch ' subject ' {' cases*line newline '}'
 case = 'case' [' ' values*', '] ':' indent body*line dedent

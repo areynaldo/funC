@@ -73,6 +73,7 @@ soa_array = 'SoA[' length ', ' element ']'
 slice  = 'Slice[' element ']'
 dynamic_array = 'list[' element ']'
 pointer = 'Ptr[' element ']'
+map_type = 'Dict[' key ', ' value ']'
 proc_type = 'Callable[[' parameters*', ' ']' [', ' result] ']'
 no_bounds_check = 'unchecked' body
 add_assign = target ' += ' value

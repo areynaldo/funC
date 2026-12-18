@@ -55,7 +55,7 @@ BUILTINS := [?]Builtin {
 	{"reserve", 2, 2, true}, {"resize", 2, 2, true}, {"inject_at", 3, 3, true},
 	{"ordered_remove", 2, 2, true}, {"unordered_remove", 2, 2, true},
 	{"incl", 2, 2, false}, {"excl", 2, 2, false},
-	{"cast", 2, 2, false}, {"expect", 1, 2, false}, {"expect_equal", 2, 2, false},
+	{"cast", 2, 2, false}, {"delete_key", 2, 2, false}, {"expect", 1, 2, false}, {"expect_equal", 2, 2, false},
 	{"heap_allocator", 0, 0, false}, {"arena_allocator", 1, 1, false}, {"arena_reset", 1, 1, false}, {"arena_destroy", 1, 1, false},
 }
 
@@ -267,6 +267,14 @@ resolve_type :: proc(checker: ^Checker, type_node: Node_Id) -> Type {
 		type = intern_type(tree, .Slice, resolve_type(checker, Node_Id(node.slots[0])))
 	case .DynamicArrayType:
 		type = intern_type(tree, .Dynamic_Array, resolve_type(checker, Node_Id(node.slots[0])))
+	case .MapType:
+		key := resolve_type(checker, Node_Id(node.slots[0]))
+		value := resolve_type(checker, Node_Id(node.slots[1]))
+		if key != TYPE_INVALID && !hashable(underlying_kind(tree, key)) {
+			type_error(checker, Node_Id(node.slots[0]), "a map is keyed by an integer, a bool, an enum or a string, not %s", phrase(checker, key))
+		} else if key != TYPE_INVALID && value != TYPE_INVALID {
+			type = intern_type(tree, .Map, value, u32(key))
+		}
 	case .PointerType:
 		type = intern_type(tree, .Pointer, resolve_type(checker, Node_Id(node.slots[0])))
 	case .ProcedureType:
@@ -594,6 +602,8 @@ check_statement :: proc(checker: ^Checker, scope_start: int, statement: Node_Id)
 		check_range_loop(checker, statement)
 	case .ForEach:
 		check_each_loop(checker, statement)
+	case .ForEachPair:
+		check_pair_loop(checker, statement)
 	case .Switch:
 		check_switch(checker, statement)
 	case .TypeSwitch:
@@ -671,6 +681,36 @@ check_each_loop :: proc(checker: ^Checker, loop: Node_Id) {
 	check_loop_body(checker, Node_Id(node.slots[1]))
 }
 
+// `for value, index in xs` and `for key, value in map`
+check_pair_loop :: proc(checker: ^Checker, loop: Node_Id) {
+	tree := checker.tree
+	node := tree.nodes[loop]
+	names := list_items(tree, node.slots[0])
+	collection := check_value(checker, Node_Id(node.slots[1]))
+	types := [2]Type{TYPE_INVALID, TYPE_INVALID}
+	#partial switch underlying_kind(tree, collection) {
+	case .Array, .Slice, .Dynamic_Array:
+		types = {type_element(tree, underlying(tree, collection)), TYPE_I32}
+	case .String:
+		types = {Type(Type_Kind.U8), TYPE_I32}
+	case .Map:
+		entry := tree.type_entries[underlying(tree, collection)]
+		types = {Type(entry.count), entry.element}
+	case .Invalid:
+	case:
+		type_error(checker, Node_Id(node.slots[1]), "can't loop over %s with two names: use an array, a slice, a dynamic array or a map", phrase(checker, collection))
+	}
+	if len(names) != 2 do type_error(checker, loop, "a loop with several names has two: `for value, index in items` or `for key, value in map`")
+	scope_start := len(checker.symbols)
+	defer resize(&checker.symbols, scope_start)
+	for name, index in names {
+		if index > 1 do break
+		tree.types[name] = types[index]
+		if text := atom_text(tree, tree.nodes[name].atom); text != "_" do declare(checker, scope_start, text, .Variable, name, types[index])
+	}
+	check_loop_body(checker, Node_Id(node.slots[2]))
+}
+
 check_switch :: proc(checker: ^Checker, statement: Node_Id) {
 	tree := checker.tree
 	node := tree.nodes[statement]
@@ -732,9 +772,11 @@ is_place :: proc(checker: ^Checker, expression: Node_Id) -> bool {
 		return true
 	case .Index:
 		base := Node_Id(node.slots[0])
-		return underlying_kind(tree, tree.types[base]) != .Array || is_place(checker, base)
+		kind := underlying_kind(tree, tree.types[base])
+		return (kind != .Array && kind != .Map) || is_place(checker, base) // a map is written through its variable
 	case .Selector:
 		base := Node_Id(node.slots[0])
+		if tree.nodes[base].kind == .Index && underlying_kind(tree, tree.types[Node_Id(tree.nodes[base].slots[0])]) == .Map do return false // a map's value is replaced whole
 		return underlying_kind(tree, tree.types[base]) == .Pointer || is_place(checker, base)
 	}
 	return false
@@ -864,6 +906,11 @@ check_tuple_source :: proc(checker: ^Checker, value: Node_Id, count: int) -> []T
 	tree := checker.tree
 	have := check_value(checker, value)
 	if have == TYPE_INVALID do return nil
+	// `v, ok := scores["ann"]`: a map lookup says whether the key was there
+	if tree.nodes[value].kind == .Index && count == 2 && underlying_kind(tree, tree.types[Node_Id(tree.nodes[value].slots[0])]) == .Map {
+		have = tuple_type(tree, []Type{have, TYPE_BOOL})
+		tree.types[value] = have
+	}
 	if type_kind(tree, have) != .Tuple {
 		type_error(checker, value, "this gives %s, and %d names are waiting for values", phrase(checker, have), count)
 		return nil
