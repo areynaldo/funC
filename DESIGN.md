@@ -20,9 +20,9 @@ Planned directives, each one row:
 - `#assert` (done), `#deprecated("why")`, `#link_name("c_name")`, `#export`, `#inline`, `#test`.
 - Anything a plugin wants to store: until annotation tables exist (TODO step 3), an unknown directive is an error; afterwards it is kept as data and a pass may claim it.
 
-## Multiple results (done), `or_return` (next)
+## Multiple results and `or_return` (done)
 
-Done: `-> (int, bool)`, `return a, b`, `a, b := f()`, `a, b = f()`, `_` to drop one, and `return f()` forwarding. A `Type_Kind.Tuple`, one generated struct per shape (`Tuple_i32_bool`), a generated function to build it. Spelled natively in the Odin, Go, Rust, Lua and Python views; the others print the tree form. Still to do: `or_return`.
+Done: `-> (int, bool)`, `return a, b`, `a, b := f()`, `a, b = f()`, `_` to drop one, and `return f()` forwarding. A `Type_Kind.Tuple`, one generated struct per shape (`Tuple_i32_bool`), a generated function to build it. Spelled natively in the Odin, Go, Rust, Lua and Python views; the others print the tree form. `x := f() or_return` (Odin) / `f()?` (Rust) works too.
 
 - A procedure's `result` becomes a list (Odin's `-> (int, bool)`). One result stays one result: the list has a single item, no special case.
 - The checker gives a procedure a *tuple type*: a `Type_Kind.Tuple` interned like procedure types (`type_lists` already stores counted lists of types).

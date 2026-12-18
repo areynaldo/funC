@@ -224,3 +224,18 @@ main :: proc() {
 `)
 	testing.expect(t, len(bad) >= 3, strings.join(bad, "; ", context.temp_allocator))
 }
+
+@(test)
+test_core_packages_in_funC :: proc(t: ^testing.T) {
+	project := Project{}
+	good := messages_of(`package main
+import "core:strings"
+import "core:os"
+main :: proc() {
+    ok := strings.contains("abc", "b")
+    data, found := os.read_entire_file("x")
+    pieces := strings.split("a,b", ",")
+}`, &project)
+	testing.expect_value(t, len(good), 0)
+	if len(good) > 0 do testing.expect(t, false, good[0])
+}

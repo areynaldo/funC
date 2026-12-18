@@ -1,0 +1,91 @@
+package os
+
+import "core:strings"
+
+// core:os for funC, written in funC on top of the C library: `import "core:os"` and then `os.read_entire_file(path)`.
+// Names and results follow Odin's core:os. What is read comes back in memory the caller frees with `delete`.
+
+#foreign("stdio.h", "fopen") os_c_fopen :: proc(path: cstring, mode: cstring) -> rawptr {}
+#foreign("stdio.h", "fclose") os_c_fclose :: proc(file: rawptr) -> i32 {}
+#foreign("stdio.h", "fread") os_c_fread :: proc(buffer: rawptr, size: u64, count: u64, file: rawptr) -> u64 {}
+#foreign("stdio.h", "fwrite") os_c_fwrite :: proc(buffer: rawptr, size: u64, count: u64, file: rawptr) -> u64 {}
+#foreign("stdio.h", "fseek") os_c_fseek :: proc(file: rawptr, offset: i64, origin: i32) -> i32 {}
+#foreign("stdio.h", "ftell") os_c_ftell :: proc(file: rawptr) -> i64 {}
+#foreign("stdio.h", "remove") os_c_remove :: proc(path: cstring) -> i32 {}
+#foreign("stdio.h", "rename") os_c_rename :: proc(from: cstring, to: cstring) -> i32 {}
+#foreign("stdlib.h", "getenv") os_c_getenv :: proc(name: cstring) -> cstring {}
+#foreign("stdlib.h", "exit") os_c_exit :: proc(code: i32) {}
+
+// the whole file, and whether it could be read
+os_read_entire_file :: proc(path: string) -> ([]u8, bool) {
+    file := os_c_fopen(strings_clone_to_cstring(path), "rb")
+    if file == nil {
+        return nil, false
+    }
+    os_c_fseek(file, 0, 2)
+    size := int(os_c_ftell(file))
+    os_c_fseek(file, 0, 0)
+    data := make([]u8, size)
+    if size > 0 {
+        got := os_c_fread(&data[0], 1, u64(size), file)
+        if int(got) != size {
+            os_c_fclose(file)
+            delete(data)
+            return nil, false
+        }
+    }
+    os_c_fclose(file)
+    return data, true
+}
+
+os_write_entire_file :: proc(path: string, data: []u8) -> bool {
+    return os_write_with_mode(path, data, "wb")
+}
+
+// `data` after what the file holds already
+os_append_to_file :: proc(path: string, data: []u8) -> bool {
+    return os_write_with_mode(path, data, "ab")
+}
+
+os_write_with_mode :: proc(path: string, data: []u8, mode: cstring) -> bool {
+    file := os_c_fopen(strings_clone_to_cstring(path), mode)
+    if file == nil {
+        return false
+    }
+    written := 0
+    if len(data) > 0 {
+        written = int(os_c_fwrite(&data[0], 1, u64(len(data)), file))
+    }
+    closed := os_c_fclose(file)
+    return written == len(data) && closed == 0
+}
+
+os_exists :: proc(path: string) -> bool {
+    file := os_c_fopen(strings_clone_to_cstring(path), "rb")
+    if file == nil {
+        return false
+    }
+    os_c_fclose(file)
+    return true
+}
+
+os_remove :: proc(path: string) -> bool {
+    return os_c_remove(strings_clone_to_cstring(path)) == 0
+}
+
+os_rename :: proc(from: string, to: string) -> bool {
+    return os_c_rename(strings_clone_to_cstring(from), strings_clone_to_cstring(to)) == 0
+}
+
+// the environment variable, or "" when it is not set
+os_get_env :: proc(name: string) -> string {
+    value := os_c_getenv(strings_clone_to_cstring(name))
+    if value == nil {
+        return ""
+    }
+    return string(value)
+}
+
+os_exit :: proc(code: int) {
+    os_c_exit(i32(code))
+}

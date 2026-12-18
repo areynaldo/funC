@@ -121,10 +121,10 @@ Guiding rules:
 - [ ] Bindings: bigger coverage (SDL audio and gamepads, Vulkan devices and swapchains, GL 3+ through a loader), variadic C functions, callbacks, `#packed`, `#align`, qualified names (`rl.Color` in a type), platform conditions in a package. A header-to-binding generator (an Odin program that reads the header and writes the `.func`) is the way past hand-written coverage.
 - [ ] More directives: `#deprecated` (needs warning severity), `#link_name`, `#foreign`, `#packed`, `#align`, `#test`.
 - [x] Multiple return values (a generated struct per result shape).
-- [ ] `or_return`.
+- [x] `or_return`, procedure literals, `cast(T, x)`, callbacks into C, `map[K]V`, `for key, value in map`, variadic parameters (`..T`), character literals and `rune`, `else if`.
+- [x] `core:strings` and `core:os` (files, environment) written in funC in `vendor/`: a package imported as `core:name` is used as `name.member`, and its declarations carry `name_` in front.
 - [x] `funC test`: `#test` procedures with `expect` and `expect_equal`.
 - [x] Bindings are `.func` files (the canonical form) in `vendor/`.
-- [ ] `map`.
 - [ ] Generic structs (`Pair :: struct($A, $B)`), explicit `$T: typeid` parameters, `where` clauses.
 - [x] Named fields in literals (`Point{y = 1, x = 2}`, `FieldInit`), in any order; a literal helper per field order in C89.
 - [ ] `using`, implicit `.Member` selectors, enum names when printing.

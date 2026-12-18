@@ -70,7 +70,7 @@ switch value in shape { case Circle: ... }
 | Memory | `make([]T, n)`, `make([dynamic]T, capacity?)`, `append(&xs, x)`, `pop(&xs)`, `clear(&xs)`, `len`, `cap`, `new(T)`, `free(p)`, `delete(xs)`. `new`, `make`, `free` and `delete` of a slice take an allocator as a last argument: `heap_allocator()` (the default) or `arena_allocator(bytes)`, emptied by `arena_reset` and freed by `arena_destroy`. A dynamic array remembers its allocator; an arena that fills up ends the program |
 | Built in | `incl`, `excl`, `fmt.print`, `fmt.println` |
 
-Not there yet: multiple return values, `map`, `using`, `context` (so no implicit allocator: pass one), custom allocators written in funC, `or_return`, `when`, 64-bit integers, named struct fields in literals, generic structs, `append` of several values or of a slice. A pointer into a dynamic array (`xs[:]`, `&xs[i]`) is stale after it grows, as in Odin. Integers are *at least* as wide as their name: C89 has no exact sizes.
+Not there yet: `using`, `context` (so no implicit allocator: pass one), custom allocators written in funC, `when`, 64-bit integers, named struct fields in literals, generic structs, `append` of several values or of a slice. A pointer into a dynamic array (`xs[:]`, `&xs[i]`) is stale after it grows, as in Odin. Integers are *at least* as wide as their name: C89 has no exact sizes.
 
 Every view prints and reads these. The Odin view spells all of them; the other views spell what they did before and write the rest in the tree form (`(index xs i)`), except where that would read wrong.
 
