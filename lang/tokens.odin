@@ -39,7 +39,7 @@ record_token :: proc(parser: ^Parser, start, end: int, kind: Token_Kind, node :=
 // what a node's own text is, by the kind of node and how the syntax writes it
 atom_token :: proc(kind: Node_Kind, part: Syntax_Part_Kind) -> (token: Token_Kind, declaration: bool) {
 	#partial switch kind {
-	case .StringLiteral, .Unparsed: return .String, false
+	case .StringLiteral, .CharLiteral, .Unparsed: return .String, false
 	case .IntegerLiteral:           return .Number, false
 	case .Import:                   return .String, false
 	case .File:                     return part == .Quoted ? .String : .Namespace, false

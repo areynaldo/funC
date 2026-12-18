@@ -76,6 +76,7 @@ not    = '!' operand
 id     = name
 caller     = '`' name
 str    = value:string
+char   = value:char
 int    = value:number
 float  = value:float
 distinct = 'struct ' name '(' base ')' ';'

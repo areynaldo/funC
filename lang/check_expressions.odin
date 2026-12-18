@@ -6,6 +6,7 @@ package lang
 
 import "core:strconv"
 import "core:strings"
+import "core:unicode/utf8"
 
 parse_integer :: proc(text: string) -> (i64, bool) {
 	return strconv.parse_i64_maybe_prefixed(text)
@@ -101,6 +102,10 @@ expression_type :: proc(checker: ^Checker, expression: Node_Id, hint: Type) -> T
 		return is_float(underlying_kind(tree, hint)) ? hint : TYPE_F64
 	case .StringLiteral:
 		return underlying_kind(tree, hint) == .CString ? TYPE_CSTRING : TYPE_STRING
+	case .CharLiteral:
+		// a rune is an i32; asked for another integer, it is that one
+		if _, ok := char_value(atom_text(tree, node.atom)); !ok do type_error(checker, expression, "this is not one character")
+		return is_integer(underlying_kind(tree, hint)) ? hint : TYPE_I32
 	case .Identifier:
 		return identifier_type(checker, expression, hint)
 	case .CallerName:
@@ -872,4 +877,30 @@ conversion_allowed :: proc(tree: ^Tree, have, target: Type) -> bool {
 // what a map can be keyed by: things that are equal bit for bit, or strings
 hashable :: proc(kind: Type_Kind) -> bool {
 	return is_integer(kind) || kind == .Bool || kind == .Enum || kind == .String
+}
+
+// the number a character literal stands for: `a` is 97, `\n` is 10, `é` is 233
+char_value :: proc(text: string) -> (value: i32, ok: bool) {
+	if len(text) == 0 do return 0, false
+	if text[0] != '\\' {
+		character, size := utf8.decode_rune_in_string(text)
+		return i32(character), size == len(text) && character != utf8.RUNE_ERROR
+	}
+	if len(text) < 2 do return 0, false
+	switch text[1] {
+	case 'n': return 10, len(text) == 2
+	case 'r': return 13, len(text) == 2
+	case 't': return 9, len(text) == 2
+	case 'a': return 7, len(text) == 2
+	case 'b': return 8, len(text) == 2
+	case 'f': return 12, len(text) == 2
+	case 'v': return 11, len(text) == 2
+	case 'e': return 27, len(text) == 2
+	case '0': return 0, len(text) == 2
+	case '\\', '\'', '"': return i32(text[1]), len(text) == 2
+	case 'x', 'u', 'U':
+		number, parsed := strconv.parse_i64_of_base(text[2:], 16)
+		return i32(number), parsed && len(text) > 2
+	}
+	return 0, false
 }

@@ -269,6 +269,9 @@ compute_first_bytes :: proc(syntax: ^Syntax) {
 			case .Quoted, .Escaped:
 				set['"'] = true
 				return false
+			case .Char:
+				set['\''] = true
+				return false
 			case .Slot, .SlotList, .Head, .Tail:
 				for kind in part.allow do merge_bytes(set, syntax.first[kind])
 				if syntax.group_open != "" do add_text(set, syntax.group_open)
@@ -753,6 +756,7 @@ load_rule :: proc(loader: ^Syntax_Loader, kind: Node_Kind, tokens: [dynamic]Rule
 				switch argument.text {
 				case "word":    format = .Name
 				case "string":  format = .Quoted
+				case "char":    format = .Char
 				case "escaped": format = .Escaped
 				case "number":  format = .Number
 				case "float":   format = .Float

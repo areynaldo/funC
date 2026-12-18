@@ -93,5 +93,6 @@ literal = type '{' elements*', ' '}'
 id     = name
 caller     = '`' name
 str    = value:string
+char   = value:char
 float  = value:float
 int    = value:number

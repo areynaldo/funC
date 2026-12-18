@@ -83,6 +83,7 @@ address = '&' operand
 id     = name
 caller     = '`' name
 str    = value:string
+char   = value:char
 int    = value:number
 float  = value:float
 literal = type '{' elements*', ' '}'

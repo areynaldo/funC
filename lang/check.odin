@@ -309,6 +309,7 @@ named_type :: proc(checker: ^Checker, symbol: Symbol) -> Type {
 }
 
 primitive_type :: proc(name: string) -> (Type, bool) {
+	if name == "rune" do return TYPE_I32, true // a character's number: an i32
 	for kind in Type_Kind.Bool ..= Type_Kind.Allocator do if PRIMITIVE_NAMES[kind] == name do return Type(kind), true
 	return TYPE_INVALID, false
 }

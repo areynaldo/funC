@@ -117,6 +117,7 @@ Node_Kind :: enum u8 {
 	CallerName, // a name from the scope of the macro's caller, written with a backtick: `game. Only a #macro may use one
 	Identifier,
 	StringLiteral,
+	CharLiteral, // `'a'`: a rune, which is an i32
 	FloatLiteral, // before IntegerLiteral: `1.5` would read as `1`
 	IntegerLiteral,
 }
@@ -280,7 +281,7 @@ BINARY :: bit_set[Node_Kind] {
 UNARY :: bit_set[Node_Kind]{.Negate, .Not, .BitNot, .AddressOf}
 EXPRESSION :: BINARY + UNARY + bit_set[Node_Kind] {
 	.ProcedureLiteral, .FunctionCall, .Selector, .Index, .SliceExpression, .Dereference, .OrReturn, .CompositeLiteral,
-	.CallerName, .Identifier, .StringLiteral, .FloatLiteral, .IntegerLiteral,
+	.CallerName, .Identifier, .StringLiteral, .CharLiteral, .FloatLiteral, .IntegerLiteral,
 }
 TYPE :: bit_set[Node_Kind]{.Type, .PolymorphicType, .ArrayType, .SoaArrayType, .SliceType, .DynamicArrayType, .MapType, .PointerType, .ProcedureType, .TupleType}
 // what `return` takes: a value, or several
@@ -301,7 +302,7 @@ DECLARATION :: bit_set[Node_Kind] {
 	.EnumDeclaration, .BitSetDeclaration, .DistinctDeclaration, .FunctionDeclaration, .AliasDeclaration, .ConstantDeclaration,
 }
 // the kinds that are one word or delimited on both sides: they never need the group around them
-PRIMARY :: bit_set[Node_Kind]{.TupleType, .ProcedureLiteral, .CompositeLiteral, .CallerName, .Identifier, .StringLiteral, .FloatLiteral, .IntegerLiteral}
+PRIMARY :: bit_set[Node_Kind]{.TupleType, .ProcedureLiteral, .CompositeLiteral, .CallerName, .Identifier, .StringLiteral, .CharLiteral, .FloatLiteral, .IntegerLiteral}
 // what a literal's braces hold: values, or `name = value` for a struct
 LITERAL_ELEMENT :: EXPRESSION + bit_set[Node_Kind]{.FieldInit}
 // statements whose expressions are followed by a `{`: a name there is not the start of a composite literal
@@ -320,7 +321,7 @@ PRECEDENCE := #partial [Node_Kind]u8 {
 	.Negate           = 7, .Not = 7, .BitNot = 7, .AddressOf = 7,
 	.FunctionCall     = 8,
 	.Selector         = 9, .Index = 9, .SliceExpression = 9, .Dereference = 9, .OrReturn = 9,
-	.CompositeLiteral = 10, .ProcedureLiteral = 10, .CallerName = 10, .Identifier = 10, .StringLiteral = 10, .FloatLiteral = 10, .IntegerLiteral = 10,
+	.CompositeLiteral = 10, .ProcedureLiteral = 10, .CallerName = 10, .Identifier = 10, .StringLiteral = 10, .CharLiteral = 10, .FloatLiteral = 10, .IntegerLiteral = 10,
 }
 
 Field_Kind :: enum u8 {
@@ -426,6 +427,7 @@ KIND_NAMES := [Node_Kind]string {
 	.CallerName          = "caller",
 	.Identifier          = "id",
 	.StringLiteral       = "str",
+	.CharLiteral         = "char",
 	.FloatLiteral        = "float",
 	.IntegerLiteral      = "int",
 }
@@ -535,6 +537,7 @@ FIELDS := #partial [Node_Kind][]Field {
 	.CallerName          = NAME_ONLY,
 	.Identifier          = NAME_ONLY,
 	.StringLiteral       = VALUE_ONLY,
+	.CharLiteral         = VALUE_ONLY,
 	.FloatLiteral        = VALUE_ONLY,
 	.IntegerLiteral      = VALUE_ONLY,
 }
@@ -550,6 +553,7 @@ Syntax_Part_Kind :: enum u8 {
 	Literal,
 	Name,
 	Quoted,
+	Char, // like Quoted, between single quotes: one character, `'a'`
 	Escaped, // like Quoted, but `"` and `\` inside the text are escaped: for raw text such as Unparsed lines
 	Number, // digits
 	Float, // digits, a dot and more digits
@@ -963,6 +967,10 @@ print_parts :: proc(printer: ^Printer, node: Node, parts: []Syntax_Part) {
 			strings.write_byte(&printer.output, '"')
 			strings.write_string(&printer.output, text)
 			strings.write_byte(&printer.output, '"')
+		case .Char:
+			strings.write_byte(&printer.output, '\'')
+			strings.write_string(&printer.output, text)
+			strings.write_byte(&printer.output, '\'')
 		case .Escaped:
 			strings.write_byte(&printer.output, '"')
 			for character in transmute([]u8)text {
@@ -1455,12 +1463,13 @@ parse_parts :: proc(parser: ^Parser, node: ^Node, parts: []Syntax_Part) -> bool 
 		switch part.kind {
 		case .Literal:
 			ok = match_literal(parser, part.text, node.kind)
-		case .Name, .Quoted, .Escaped, .Number, .Float:
+		case .Name, .Quoted, .Char, .Escaped, .Number, .Float:
 			skip_space(parser)
 			token_start := parser.position
 			#partial switch part.kind {
 			case .Name:    node.atom, ok = read_name(parser, node.kind)
 			case .Quoted:  node.atom, ok = read_quoted(parser)
+			case .Char:    node.atom, ok = read_char(parser)
 			case .Escaped: node.atom, ok = read_escaped(parser)
 			case .Number:  node.atom, ok = read_number(parser)
 			case .Float:   node.atom, ok = read_float(parser)
@@ -1683,6 +1692,29 @@ read_float :: proc(parser: ^Parser) -> (Atom, bool) {
 read_quoted :: proc(parser: ^Parser) -> (atom: Atom, ok: bool) {
 	text := scan_quoted(parser) or_return
 	return intern(&parser.tree.atoms, text), true
+}
+
+// `'a'`, `'\n'`, `'é'`: the text between the single quotes, as written
+read_char :: proc(parser: ^Parser) -> (atom: Atom, ok: bool) {
+	skip_space(parser)
+	start := parser.position
+	source := parser.source
+	if parser.position >= len(source) || source[parser.position] != '\'' {
+		fail(parser, "a character")
+		return 0, false
+	}
+	parser.position += 1
+	for parser.position < len(source) && source[parser.position] != '\'' && source[parser.position] != '\n' {
+		if source[parser.position] == '\\' do parser.position += 1
+		parser.position += 1
+	}
+	if parser.position >= len(source) || source[parser.position] != '\'' || parser.position == start + 1 {
+		parser.position = start
+		fail(parser, "a character")
+		return 0, false
+	}
+	parser.position += 1
+	return intern(&parser.tree.atoms, source[start + 1:parser.position - 1]), true
 }
 
 read_escaped :: proc(parser: ^Parser) -> (atom: Atom, ok: bool) {

@@ -63,6 +63,9 @@ plain_value :: proc(generator: ^Generator, expression: lang.Node_Id, bare: bool)
 		append(&parts, value(generator, first, true), value(generator, lang.Node_Id(node.slots[1]), true))
 		for each in lang.list_items(tree, node.slots[2]) do append(&parts, value(generator, each, true))
 		return temporary(generator, "%s(%s)", tuple_helper(generator, type), strings.join(parts[:], ", ", generator.temporary))
+	case .CharLiteral:
+		number, _ := lang.char_value(text)
+		return number_literal(generator, temporary(generator, "%d", number), type, false)
 	case .IntegerLiteral:
 		return number_literal(generator, text, type, false)
 	case .FloatLiteral:

@@ -53,6 +53,7 @@ not    = 'not ' operand
 id     = name
 caller     = '`' name
 str    = value:string
+char   = value:char
 int    = value:number
 float = value:float
 typed_var = 'local ' name ': ' type [' = ' value]
