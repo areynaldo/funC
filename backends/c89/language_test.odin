@@ -167,6 +167,19 @@ pick :: proc(n: int) -> int {
     expect_equal(pick(7), 3)
 }
 
+calls := 0
+
+next_bytes :: proc() -> []u8 {
+    calls += 1
+    return make([]u8, 2)
+}
+
+#test conversions_evaluate_once :: proc() {
+    text := string(next_bytes())
+    expect_equal(len(text), 2)
+    expect_equal(calls, 1)
+}
+
 #test characters :: proc() {
     letter: rune = 'a'
     expect_equal(letter, 97)
@@ -176,5 +189,5 @@ pick :: proc(n: int) -> int {
 `, "variadics")
 	if !ok do return
 	testing.expect_value(t, exit_code, 0)
-	testing.expect(t, strings.contains(output, "3 of 3 tests passed"), output)
+	testing.expect(t, strings.contains(output, "4 of 4 tests passed"), output)
 }

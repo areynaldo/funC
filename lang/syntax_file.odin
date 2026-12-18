@@ -371,7 +371,13 @@ compile_syntax :: proc(syntax: ^Syntax) {
 	reserve_rule :: proc(syntax: ^Syntax, rule: []Syntax_Part) {
 		for part in rule {
 			#partial switch part.kind {
-			case .Literal, .Optional: reserve(syntax, part.text)
+			case .Literal, .Optional:
+				reserve(syntax, part.text)
+				// `else` joined to `if` is the word `elseif`, which no statement may begin with either
+				if part.joined do for other in syntax.rules {
+					word := first_literal(other)
+					if len(word) > 0 && is_word(word[0]) && other[0].kind == .Literal do reserve(syntax, strings.concatenate({part.text, word}, virtual.arena_allocator(&syntax.arena)))
+				}
 			case .SlotList:           reserve(syntax, part.text); reserve(syntax, part.empty)
 			}
 		}
@@ -660,7 +666,9 @@ load_rule :: proc(loader: ^Syntax_Loader, kind: Node_Kind, tokens: [dynamic]Rule
 				loader_error(loader, token.start, token.end, "empty literal")
 				continue
 			}
-			append(&parts, Syntax_Part{kind = .Literal, text = token.text})
+			if joined := len(token.text) > 1 && token.text[len(token.text) - 1] == '~' && is_word(token.text[len(token.text) - 2]); joined {
+				append(&parts, Syntax_Part{kind = .Literal, text = token.text[:len(token.text) - 1], joined = true})
+			} else do append(&parts, Syntax_Part{kind = .Literal, text = token.text})
 			continue
 		case .Open_Bracket:
 			append(&groups, len(parts))

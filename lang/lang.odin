@@ -583,6 +583,7 @@ Syntax_Part :: struct {
 	length:  u8, // Optional: how many of the parts after it belong to it
 	present: u8, // Optional: the fields inside it, bit n for slots[n] and bit 3 for the atom
 	before:  bool, // SlotList: the separator goes before every item, not between them
+	joined:  bool, // Literal, written `'else'~`: a word that the next part may continue (`else` + `if` is `elseif`)
 	soft:    bool, // Newline: written as a line break, but read whether it's there or not (`{ a: int }` and the same over several lines)
 	wrap:    bool, // SlotList: a line break after every separator, and the separator after the last item too (`a,\n b,\n`)
 	text:    string, // Literal: the text. SlotList: the separator, "\n" for one item per line. Optional: written when absent
@@ -1472,7 +1473,7 @@ parse_parts :: proc(parser: ^Parser, node: ^Node, parts: []Syntax_Part) -> bool 
 		ok := true
 		switch part.kind {
 		case .Literal:
-			ok = match_literal(parser, part.text, node.kind)
+			ok = match_literal(parser, part.text, node.kind, part.joined)
 		case .Name, .Quoted, .Char, .Escaped, .Number, .Float:
 			skip_space(parser)
 			token_start := parser.position
@@ -1558,7 +1559,7 @@ skip_blank :: proc(parser: ^Parser) {
 }
 
 // `owner` is the kind of node the literal belongs to: an operator's symbols are highlighted, other punctuation isn't
-match_literal :: proc(parser: ^Parser, text: string, owner := Node_Kind.None) -> bool {
+match_literal :: proc(parser: ^Parser, text: string, owner := Node_Kind.None, joined := false) -> bool {
 	zone(.Match_Literal)
 	start := parser.position
 	skip_space(parser)
@@ -1591,7 +1592,7 @@ match_literal :: proc(parser: ^Parser, text: string, owner := Node_Kind.None) ->
 			next_is_word := index + 1 < len(text) && is_word(text[index + 1])
 			if is_word(character) {
 				// "def" must not match "default"
-				word_ends := !next_is_word
+				word_ends := !next_is_word && !joined
 				matched = !word_ends || parser.position >= len(parser.source) || !is_word(parser.source[parser.position])
 			} else if index + 1 == len(text) || text[index + 1] == ' ' || next_is_word {
 				// and "<" must not match the start of "<-": a symbol ends where no longer one of the syntax goes on

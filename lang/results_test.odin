@@ -239,3 +239,33 @@ main :: proc() {
 	testing.expect_value(t, len(good), 0)
 	if len(good) > 0 do testing.expect(t, false, good[0])
 }
+
+@(test)
+test_else_if_in_every_view :: proc(t: ^testing.T) {
+	source := `package main
+pick :: proc(n: int) -> int {
+    if n < 0 {
+        return 1
+    } else if n == 0 {
+        return 2
+    } else {
+        return 3
+    }
+}`
+	tree: Tree
+	tree_init(&tree)
+	defer tree_destroy(&tree)
+	root, diagnostics := parse(&tree, syntax("odin"), strings.clone(source, tree_allocator(&tree)))
+	testing.expect_value(t, len(diagnostics), 0)
+	canonical := print_tree(&tree, syntax("func"), root, context.temp_allocator)
+	for name in ([]string{"odin", "rust", "go", "lua", "python", "gdscript", "c", "haskell", "lisp"}) {
+		view := syntax(name)
+		written := print_tree(&tree, view, root, context.temp_allocator)
+		again: Tree
+		tree_init(&again)
+		defer tree_destroy(&again)
+		again_root, again_diagnostics := parse(&again, view, strings.clone(written, tree_allocator(&again)))
+		testing.expect_value(t, len(again_diagnostics), 0)
+		testing.expect(t, print_tree(&again, syntax("func"), again_root, context.temp_allocator) == canonical, name)
+	}
+}

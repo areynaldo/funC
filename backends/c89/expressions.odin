@@ -310,14 +310,40 @@ call_value :: proc(generator: ^Generator, call: lang.Node_Id) -> string {
 conversion_text :: proc(generator: ^Generator, text: string, have, target: lang.Type) -> string {
 	tree := generator.tree
 	from, to := lang.underlying_kind(tree, have), lang.underlying_kind(tree, target)
+	// each is a call, so the value is written once, whatever it is
 	switch {
 	case to == .String && from == .Slice:
-		return temporary(generator, "%s((const char *)%s.data, %s.length)", string_helper(generator), text, text)
+		name := temporary(generator, "funC_bytes_to_string_%s", mangled_name(generator, lang.underlying(tree, have)))
+		return temporary(generator, "%s(%s)", helper(generator, name, temporary(generator, `static funC_String %s(%s bytes)
+{{
+    funC_String result;
+    result.data = (const char *)bytes.data;
+    result.length = bytes.length;
+    return result;
+}}
+`, name, c_type_name(generator, lang.underlying(tree, have)))), text)
 	case to == .String && from == .CString:
 		generator.uses_standard_library = true
-		return temporary(generator, "%s(%s, (long)strlen(%s))", string_helper(generator), text, text)
+		c_type(generator, lang.TYPE_STRING)
+		return temporary(generator, "%s(%s)", helper(generator, "funC_cstring_to_string", `static funC_String funC_cstring_to_string(const char *text)
+{
+    funC_String result;
+    result.data = text;
+    result.length = (long)strlen(text);
+    return result;
+}
+`), text)
 	case from == .String && to == .Slice:
-		return temporary(generator, "%s((unsigned char *)%s.data, %s.length, 0L, 0L, 1)", slice_of_helper(generator, lang.underlying(tree, target)), text, text)
+		slice := lang.underlying(tree, target)
+		name := temporary(generator, "funC_string_to_bytes_%s", mangled_name(generator, slice))
+		return temporary(generator, "%s(%s)", helper(generator, name, temporary(generator, `static %s %s(funC_String text)
+{{
+    %s result;
+    result.data = (unsigned char *)text.data;
+    result.length = text.length;
+    return result;
+}}
+`, c_type_name(generator, slice), name, c_type_name(generator, slice))), text)
 	}
 	return temporary(generator, "((%s)%s)", c_type_name(generator, target), text)
 }
