@@ -211,7 +211,7 @@
 
             (if (eq (select (id "game") "state") (id "PLAYING"))
                 (block
-                    (expr (call (id "centered") (call (id "FormatInt") (str "%d") (select (id "game") "score")) (int 40) (int 64) (id "WHITE")))))
+                    (expr (call (id "centered") (call (id "TextFormat") (str "%d") (select (id "game") "score")) (int 40) (int 64) (id "WHITE")))))
             (if (eq (select (id "game") "state") (id "READY"))
                 (block
                     (expr (call (id "centered") (str "FLAPPY") (int 120) (int 56) (id "WHITE")))
@@ -220,8 +220,8 @@
                 (block
                     (expr (call (id "DrawRectangle") (int 60) (int 190) (sub (id "WIDTH") (int 120)) (int 210) (call (id "Fade") (id "BLACK") (float 0.55))))
                     (expr (call (id "centered") (str "GAME OVER") (int 210) (int 44) (id "RED")))
-                    (expr (call (id "centered") (call (id "FormatInt") (str "score  %d") (select (id "game") "score")) (int 275) (int 30) (id "WHITE")))
-                    (expr (call (id "centered") (call (id "FormatInt") (str "best   %d") (select (id "game") "best")) (int 315) (int 30) (id "GOLD")))
+                    (expr (call (id "centered") (call (id "TextFormat") (str "score  %d") (select (id "game") "score")) (int 275) (int 30) (id "WHITE")))
+                    (expr (call (id "centered") (call (id "TextFormat") (str "best   %d") (select (id "game") "best")) (int 315) (int 30) (id "GOLD")))
                     (expr (call (id "centered") (str "SPACE to try again") (int 360) (int 20) (id "LIGHTGRAY")))))))
 
     (proc "main"

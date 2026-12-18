@@ -177,3 +177,37 @@ hexadecimal_numbers_keep_their_spelling :: proc(t: ^testing.T) {
 	_, ok := parse_integer("0x4000004f")
 	testing.expect(t, ok)
 }
+
+// a `#c_vararg` procedure takes values C can pass in its `...`, and nothing else
+@(test)
+c_vararg_takes_extra_arguments_of_c_types :: proc(t: ^testing.T) {
+	good := messages_of(`package main
+#foreign("stdio.h") #c_vararg printf :: proc(format: cstring) -> i32 {}
+main :: proc() {
+    printf("none")
+    printf("%d %f %s", 7, 1.5, "text")
+}`)
+	testing.expect_value(t, len(good), 0)
+
+	either_order := messages_of(`package main
+#c_vararg #foreign("stdio.h") printf :: proc(format: cstring) -> i32 {}
+main :: proc() {
+    printf("%d", 1)
+}`)
+	testing.expect_value(t, len(either_order), 0)
+
+	bad := messages_of(`package main
+#foreign("stdio.h") #c_vararg printf :: proc(format: cstring) -> i32 {}
+#c_vararg local :: proc(format: cstring) {}
+main :: proc() {
+    text := "a string"
+    printf()
+    printf("%s", text)
+}`)
+	testing.expect_value(t, len(bad), 3)
+	if len(bad) == 3 {
+		testing.expect(t, strings.contains(bad[0], "goes with `#foreign`"), bad[0])
+		testing.expect(t, strings.contains(bad[1], "takes at least 1 argument"), bad[1])
+		testing.expect(t, strings.contains(bad[2], "C can't take"), bad[2])
+	}
+}

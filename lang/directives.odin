@@ -19,6 +19,7 @@ DIRECTIVES := [?]Directive_Info {
 	{"generated", DECLARATION, 1, 1, check_generated},
 	{"macro", {.FunctionDeclaration}, 0, 0, check_macro},
 	{"foreign", {.FunctionDeclaration, .StructDeclaration, .ConstantDeclaration, .DistinctDeclaration}, 1, 2, check_foreign},
+	{"c_vararg", {.FunctionDeclaration}, 0, 0, check_c_vararg},
 	{"test", {.FunctionDeclaration}, 0, 0, check_test},
 	{"link", {}, 1, -1, check_link},
 }
@@ -168,6 +169,18 @@ check_foreign :: proc(checker: ^Checker, directive: Node_Id) {
 	if tree.nodes[target].kind == .FunctionDeclaration && len(list_items(tree, tree.nodes[Node_Id(tree.nodes[target].slots[1])].slots[0])) > 0 {
 		type_error(checker, directive, "a `#foreign` procedure has no body: leave it empty")
 	}
+}
+
+// `#foreign("stdio.h") #c_vararg printf :: proc(format: cstring) -> i32 {}`: a call may give more arguments than
+// the declaration names, which C takes as it takes the `...` of a prototype (check_c_vararg_arguments)
+check_c_vararg :: proc(checker: ^Checker, directive: Node_Id) {
+	tree := checker.tree
+	target := unwrap(tree, directive)
+	// `#foreign` may be written before or after this one: before, it has marked the declaration already
+	if !has_directive(tree, directive, "foreign") && .Foreign not_in tree.nodes[target].flags {
+		type_error(checker, directive, "`#c_vararg` goes with `#foreign`: only a C function can take the extra arguments")
+	}
+	tree.nodes[target].flags += {.C_Vararg}
 }
 
 // `#link("raylib", "opengl32")`: libraries the program needs. `funC build` passes them to the C compiler

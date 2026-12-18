@@ -566,9 +566,38 @@ check_procedure_call :: proc(checker: ^Checker, call, procedure: Node_Id) -> Typ
 	for parameter, index in parameters do types[index] = tree.types[parameter]
 	name := atom_text(tree, tree.nodes[procedure].atom)
 	if is_variadic(tree, procedure) do check_variadic_arguments(checker, call, name, types, list_items(tree, tree.nodes[call].slots[1]))
+	else if .C_Vararg in tree.nodes[procedure].flags do check_c_vararg_arguments(checker, call, name, types, list_items(tree, tree.nodes[call].slots[1]))
 	else do check_arguments(checker, call, name, types, list_items(tree, tree.nodes[call].slots[1]))
 	tree.calls[call] = {.Procedure, procedure}
 	return tree.types[procedure]
+}
+
+// The arguments of a call to a `#c_vararg` procedure: the named ones as usual, then any number of values C can take
+// in its `...`. There is no type to check them against, so each is checked on its own: a string literal is the
+// `cstring` C wants, and what has no C spelling as one value (a funC string, a slice, an array) is refused
+check_c_vararg_arguments :: proc(checker: ^Checker, call: Node_Id, name: string, parameters: []Type, arguments: []Node_Id) {
+	tree := checker.tree
+	if len(arguments) < len(parameters) {
+		check_each_argument(checker, arguments)
+		argument_count_error(checker, call, name, len(parameters), -1, len(arguments))
+		return
+	}
+	for argument, index in arguments {
+		if index < len(parameters) {
+			have := check_value(checker, argument, parameters[index])
+			if !assignable(checker, parameters[index], argument, have) {
+				mismatch(checker, argument, parameters[index], have, "argument %d of `%s` is %s", index + 1, name, phrase(checker, parameters[index]))
+			}
+			continue
+		}
+		hint := tree.nodes[argument].kind == .StringLiteral ? TYPE_CSTRING : TYPE_INVALID
+		have := check_value(checker, argument, hint)
+		#partial switch underlying_kind(tree, have) {
+		case .Invalid, .Bool, .I8 ..= .F64, .CString, .RawPtr, .Pointer, .Enum, .Nil:
+		case:
+			type_error(checker, argument, "C can't take %s as one of the `...` arguments of `%s`: use a number, a bool, a pointer or a `cstring`", phrase(checker, have), name)
+		}
+	}
 }
 
 // a call through a value: a variable, a field or an element that holds a procedure

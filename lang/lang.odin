@@ -144,6 +144,8 @@ Node_Flag :: enum u8 {
 	Blank_Before,
 	// marked `#foreign`: the declaration lives in a C header, so there is nothing to check or write for it
 	Foreign,
+	// marked `#c_vararg` as well: a C function that takes any number of arguments after its own, like `printf`
+	C_Vararg,
 }
 
 // Everything a tree owns lives in its own arena: nodes, lists, atoms, the diagnostics of its

@@ -164,3 +164,17 @@ main :: proc() {
 	testing.expect(t, strings.contains(output, "static funC_i32 funC_literal_0("), output)
 	testing.expect(t, strings.contains(output, "((void *)funC_literal_0)"), output)
 }
+
+// the arguments after the named ones go to C as they are written
+@(test)
+test_c_vararg_calls_pass_every_argument :: proc(t: ^testing.T) {
+	c := generate_from_odin(t, `package main
+#foreign("stdio.h") #c_vararg printf :: proc(format: cstring) -> i32 {}
+main :: proc() {
+    printf("%d %d %s\n", 7, 8, "text")
+}`)
+	output, _, exit_code, ok := compile_and_run(t, c, "c_vararg")
+	if !ok do return
+	testing.expect_value(t, exit_code, 0)
+	testing.expect_value(t, strings.trim_space(output), "7 8 text")
+}
