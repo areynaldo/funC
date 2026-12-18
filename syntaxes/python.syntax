@@ -72,6 +72,7 @@ poly   = '$' name
 array  = 'Array[' length ', ' element ']'
 soa_array = 'SoA[' length ', ' element ']'
 slice  = 'Slice[' element ']'
+variadic = 'Variadic[' element ']'
 dynamic_array = 'list[' element ']'
 pointer = 'Ptr[' element ']'
 map_type = 'Dict[' key ', ' value ']'

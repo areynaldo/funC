@@ -525,13 +525,41 @@ check_arguments :: proc(checker: ^Checker, call: Node_Id, name: string, paramete
 	}
 }
 
+// does the procedure's last parameter say `..T`
+is_variadic :: proc(tree: ^Tree, procedure: Node_Id) -> bool {
+	parameters := list_items(tree, tree.nodes[procedure].slots[0])
+	return len(parameters) > 0 && tree.nodes[tree.nodes[parameters[len(parameters) - 1]].slots[0]].kind == .VariadicType
+}
+
+// the arguments of a call to `proc(a: int, rest: ..string)`: the fixed ones as usual, then any number that each fit the element
+check_variadic_arguments :: proc(checker: ^Checker, call: Node_Id, name: string, parameters: []Type, arguments: []Node_Id) {
+	tree := checker.tree
+	fixed := len(parameters) - 1
+	if len(arguments) < fixed {
+		check_each_argument(checker, arguments)
+		argument_count_error(checker, call, name, fixed, -1, len(arguments))
+		return
+	}
+	for argument, index in arguments {
+		want := index < fixed ? parameters[index] : type_element(tree, parameters[fixed])
+		have := check_value(checker, argument, want)
+		if !assignable(checker, want, argument, have) {
+			mismatch := type_error(checker, argument, "mismatched types")
+			mismatch.label = mismatch_label(checker, want, have)
+			mismatch.help = note(checker, "argument %d of `%s` is %s", index + 1, name, phrase(checker, want))
+		}
+	}
+}
+
 check_procedure_call :: proc(checker: ^Checker, call, procedure: Node_Id) -> Type {
 	tree := checker.tree
 	if is_generic(tree, procedure) do return check_generic_call(checker, call, procedure)
 	parameters := list_items(tree, tree.nodes[procedure].slots[0])
 	types := make([]Type, len(parameters), checker.temporary)
 	for parameter, index in parameters do types[index] = tree.types[parameter]
-	check_arguments(checker, call, atom_text(tree, tree.nodes[procedure].atom), types, list_items(tree, tree.nodes[call].slots[1]))
+	name := atom_text(tree, tree.nodes[procedure].atom)
+	if is_variadic(tree, procedure) do check_variadic_arguments(checker, call, name, types, list_items(tree, tree.nodes[call].slots[1]))
+	else do check_arguments(checker, call, name, types, list_items(tree, tree.nodes[call].slots[1]))
 	tree.calls[call] = {.Procedure, procedure}
 	return tree.types[procedure]
 }

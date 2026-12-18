@@ -35,6 +35,7 @@ poly = '$' name
 array = '[' length ']' element
 soa_array = '#soa[' length ']' element
 slice = '[]' element
+variadic = '..' element
 dynamic_array = '[dynamic]' element
 map_type = 'map[' key ']' value
 pointer = '^' element

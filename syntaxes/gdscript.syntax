@@ -90,6 +90,7 @@ literal = type '{' elements*', ' '}'
 field  = name ': ' value
 array  = 'FixedArray[' length ', ' element ']'
 slice  = 'Slice[' element ']'
+variadic = 'Variadic[' element ']'
 dynamic_array = 'Array[' element ']'
 pointer = 'Ptr[' element ']'
 proc_type = 'Callable[[' parameters*', ' ']' [', ' result] ']'

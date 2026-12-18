@@ -111,6 +111,7 @@ Node_Kind :: enum u8 {
 	ArrayType,
 	SoaArrayType, // `#soa[N]Point`: one array per field instead of an array of structs
 	SliceType,
+	VariadicType, // `..int`: the last parameter's type, a slice that a call fills from its extra arguments
 	PointerType,
 	ProcedureType,
 	TupleType, // `(int, bool)`: the results of a procedure
@@ -283,7 +284,7 @@ EXPRESSION :: BINARY + UNARY + bit_set[Node_Kind] {
 	.ProcedureLiteral, .FunctionCall, .Selector, .Index, .SliceExpression, .Dereference, .OrReturn, .CompositeLiteral,
 	.CallerName, .Identifier, .StringLiteral, .CharLiteral, .FloatLiteral, .IntegerLiteral,
 }
-TYPE :: bit_set[Node_Kind]{.Type, .PolymorphicType, .ArrayType, .SoaArrayType, .SliceType, .DynamicArrayType, .MapType, .PointerType, .ProcedureType, .TupleType}
+TYPE :: bit_set[Node_Kind]{.Type, .PolymorphicType, .ArrayType, .SoaArrayType, .SliceType, .VariadicType, .DynamicArrayType, .MapType, .PointerType, .ProcedureType, .TupleType}
 // what `return` takes: a value, or several
 RETURN_VALUE :: EXPRESSION + bit_set[Node_Kind]{.Tuple}
 // the types that start with something no expression starts with, so they can stand where an
@@ -364,6 +365,7 @@ KIND_NAMES := [Node_Kind]string {
 	.ArrayType           = "array",
 	.SoaArrayType        = "soa_array",
 	.SliceType           = "slice",
+	.VariadicType        = "variadic",
 	.DynamicArrayType    = "dynamic_array",
 	.PointerType         = "pointer",
 	.ProcedureType       = "proc_type",
@@ -466,6 +468,7 @@ FIELDS := #partial [Node_Kind][]Field {
 	.ArrayType           = {{"length", .Child, 0, EXPRESSION, false}, {"element", .Child, 1, TYPE, false}},
 	.SoaArrayType        = {{"length", .Child, 0, EXPRESSION, false}, {"element", .Child, 1, TYPE, false}},
 	.SliceType           = {{"element", .Child, 0, TYPE, false}},
+	.VariadicType        = {{"element", .Child, 0, TYPE - {.VariadicType, .TupleType}, false}},
 	.DynamicArrayType    = {{"element", .Child, 0, TYPE, false}},
 	.PointerType         = {{"element", .Child, 0, TYPE, false}},
 	.ProcedureType       = {{"parameters", .List, 0, TYPE, false}, {"result", .Child, 1, TYPE, true}},

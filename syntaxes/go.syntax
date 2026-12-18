@@ -34,6 +34,7 @@ param  = name ' ' type
 type   = name
 array  = '[' length ']' element
 slice  = '[]' element
+variadic = '...' element
 pointer = '*' element
 block  = '{' indent statements*line dedent newline '}'
 expr   = expression

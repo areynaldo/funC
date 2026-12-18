@@ -195,3 +195,32 @@ main :: proc() {
 }`)
 	testing.expect_value(t, len(field), 1)
 }
+
+@(test)
+test_variadic_checks :: proc(t: ^testing.T) {
+	good := messages_of(`package main
+
+sum :: proc(first: int, rest: ..int) -> int {
+    return first
+}
+
+main :: proc() {
+    a := sum(1)
+    b := sum(1, 2, 3)
+}
+`)
+	testing.expect_value(t, len(good), 0)
+	bad := messages_of(`package main
+
+sum :: proc(first: int, rest: ..int) -> int {
+    return first
+}
+
+main :: proc() {
+    a := sum()
+    b := sum(1, "x")
+    c: ..int
+}
+`)
+	testing.expect(t, len(bad) >= 3, strings.join(bad, "; ", context.temp_allocator))
+}

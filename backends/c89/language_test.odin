@@ -132,3 +132,33 @@ main :: proc() {
 	testing.expect_value(t, exit_code, 0)
 	testing.expect(t, strings.contains(output, "2 of 2 tests passed"), output)
 }
+
+@(test)
+test_variadics_and_characters_run :: proc(t: ^testing.T) {
+	output, exit_code, ok := run_tests_program(t, `package main
+
+sum :: proc(label: int, numbers: ..int) -> int {
+    total := 0
+    for number in numbers {
+        total += number
+    }
+    return total + label * 0
+}
+
+#test variadics :: proc() {
+    expect_equal(sum(0), 0)
+    expect_equal(sum(0, 1, 2, 3), 6)
+    expect_equal(sum(9, 10), 10)
+}
+
+#test characters :: proc() {
+    letter: rune = 'a'
+    expect_equal(letter, 97)
+    expect_equal('z' - 'a', 25)
+    expect_equal('\n', 10)
+}
+`, "variadics")
+	if !ok do return
+	testing.expect_value(t, exit_code, 0)
+	testing.expect(t, strings.contains(output, "2 of 2 tests passed"), output)
+}

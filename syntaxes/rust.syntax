@@ -28,6 +28,7 @@ param  = name ': ' type
 type   = name
 array  = '[' element '; ' length ']'
 slice  = '&[' element ']'
+variadic = '...' element
 dynamic_array = 'Vec<' element '>'
 pointer = '&mut ' element
 block  = '{' indent statements*line dedent newline '}'

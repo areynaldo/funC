@@ -69,6 +69,7 @@ poly   = '$' name
 array  = 'array<' length ', ' element '>'
 soa_array = 'soa<' length ', ' element '>'
 slice  = 'slice<' element '>'
+variadic = '...<' element '>'
 dynamic_array = 'vec<' element '>'
 pointer = 'ptr<' element '>'
 proc_type = 'function(' parameters*', ' ')' [': ' result]

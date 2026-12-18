@@ -49,6 +49,7 @@ proc_type = 'proc(' parameters*', ' ')' [' -> ' result]
 array = '[' length ']' element
 soa_array = '#soa[' length ']' element
 slice = '[]' element
+variadic = '..' element
 dynamic_array = '[dynamic]' element
 pointer = '^' element
 block  = indent statements*line dedent

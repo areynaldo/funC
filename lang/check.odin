@@ -89,6 +89,7 @@ Checker :: struct {
 	result:       Type, // what it returns, None if nothing
 	loops:        int, // how many loops and switches enclose the statement being checked
 	breakables:   int,
+	variadic_allowed: Node_Id, // the `..T` the parameter being resolved may be
 	or_return_allowed: Node_Id, // the one `or_return` the statement being checked may hold: the whole of its right side
 	file_symbols: int, // how many symbols are the file's own: what an instantiated procedure sees
 }
@@ -264,6 +265,9 @@ resolve_type :: proc(checker: ^Checker, type_node: Node_Id) -> Type {
 			type = intern_type(tree, node.kind == .ArrayType ? .Array : .Soa_Array, element, u32(length))
 		}
 	case .SliceType:
+		type = intern_type(tree, .Slice, resolve_type(checker, Node_Id(node.slots[0])))
+	case .VariadicType:
+		if checker.variadic_allowed != type_node do type_error(checker, type_node, "`..T` is the type of a procedure's last parameter")
 		type = intern_type(tree, .Slice, resolve_type(checker, Node_Id(node.slots[0])))
 	case .DynamicArrayType:
 		type = intern_type(tree, .Dynamic_Array, resolve_type(checker, Node_Id(node.slots[0])))
@@ -489,8 +493,11 @@ check_signature :: proc(checker: ^Checker, procedure: Node_Id) {
 	tree := checker.tree
 	node := tree.nodes[procedure]
 	parameters := list_items(tree, node.slots[0])
-	for parameter in parameters {
+	for parameter, index in parameters {
+		// only the last parameter may be `..T`
+		if index == len(parameters) - 1 do checker.variadic_allowed = Node_Id(tree.nodes[parameter].slots[0])
 		tree.types[parameter] = resolve_type(checker, Node_Id(tree.nodes[parameter].slots[0]))
+		checker.variadic_allowed = 0
 	}
 	result := Node_Id(node.slots[2])
 	tree.types[procedure] = result != 0 ? resolve_type(checker, result) : TYPE_NONE

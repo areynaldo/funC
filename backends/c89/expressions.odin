@@ -281,10 +281,22 @@ call_value :: proc(generator: ^Generator, call: lang.Node_Id) -> string {
 		// a callback handed to C: the header's own function type (`const void *` parameters, `__stdcall`) is not one we can
 		// spell, so the address goes as a plain pointer, which C accepts for a function pointer
 		calls_c := info.kind == .Procedure && info.target != 0 && .Foreign in tree.nodes[info.target].flags
-		for argument in arguments {
+		fixed := len(arguments)
+		variadic := info.kind == .Procedure && info.target != 0 && lang.is_variadic(tree, info.target)
+		if variadic do fixed = len(lang.list_items(tree, tree.nodes[info.target].slots[0])) - 1
+		for argument in arguments[:fixed] {
 			text := value(generator, argument, true)
 			if calls_c && lang.underlying_kind(tree, tree.types[argument]) == .Procedure do text = temporary(generator, "((void *)%s)", text)
 			append(&parts, text)
+		}
+		if variadic {
+			// the extra arguments become a slice, over an array that lives to the end of the procedure
+			rest := make([dynamic]string, 0, len(arguments), generator.temporary)
+			for argument in arguments[fixed:] do append(&rest, value(generator, argument, true))
+			parameters := lang.list_items(tree, tree.nodes[info.target].slots[0])
+			slice := lang.underlying(tree, tree.types[parameters[fixed]])
+			if len(rest) == 0 do append(&parts, temporary(generator, "%s(0, 0L, 0L, 0L, 1)", slice_of_helper(generator, slice)))
+			else do append(&parts, slice_literal_value(generator, call, slice, rest[:]))
 		}
 		name := info.kind == .Instance ? procedure_name(generator, info.target) : value(generator, callee)
 		return temporary(generator, "%s(%s)", name, strings.join(parts[:], ", ", generator.temporary))
