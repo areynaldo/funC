@@ -231,7 +231,10 @@ test_alternate_spellings :: proc(t: ^testing.T) {
 		root_again, again_diagnostics := parse(&again, syntax, view)
 		testing.expect_value(t, len(again_diagnostics), 0)
 		// the same program, whichever way its calls are written
-		testing.expect_value(t, print_tree(&again, func, root_again), print_tree(&original, func, root))
+		from_view, from_original := print_tree(&again, func, root_again), print_tree(&original, func, root)
+		defer delete(from_view)
+		defer delete(from_original)
+		testing.expect_value(t, from_view, from_original)
 	}
 	// only a kind that continues an expression can have another spelling
 	_, loader_diagnostics := new_syntax("name = bad\nextension = .fbad\nextends = odin\nif.other = first ' ? ' rest\n", context.temp_allocator)

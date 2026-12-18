@@ -226,10 +226,8 @@ any_byte :: proc(set: ^Byte_Set) {
 	for &allowed in set do allowed = true
 }
 
-// The bytes each kind's rule can begin with, so the parser doesn't try a kind that can't match what's
-// next. Worked out by iterating to a fixed point, because a rule starts with whatever its first
-// slot's kinds start with. Anything that can't be told (a rule that may be empty) allows every byte.
-compute_first_bytes :: proc(syntax: ^Syntax) {
+// The text a rule opens with, which tells it from the others before it is tried (see cannot_start)
+compute_leads :: proc(syntax: ^Syntax) {
 	for kind in Node_Kind {
 		syntax.lead[kind], syntax.lead_after_name[kind], syntax.lead_in_line[kind], syntax.lead_type_then[kind] = "", "", "", ""
 		rule := syntax.rules[kind]
@@ -247,53 +245,63 @@ compute_first_bytes :: proc(syntax: ^Syntax) {
 		}
 		if len(rule) > 0 && rule[0].kind == .Literal && !is_postfix(kind, rule) do syntax.lead[kind] = strings.trim_left_space(rule[0].text)
 	}
-	// the bytes `parts` can begin with, and whether they can match nothing at all
-	first_of :: proc(syntax: ^Syntax, parts: []Syntax_Part, set: ^Byte_Set) -> (nullable: bool) {
-		add_text :: proc(set: ^Byte_Set, text: string) -> (nullable: bool) {
-			trimmed := strings.trim_left_space(text)
-			if trimmed == "" do return true
-			set[trimmed[0]] = true
+}
+
+// the first byte of `text` (past spaces) goes in `set`; true when there is none, so what follows can start it
+add_first_byte :: proc(set: ^Byte_Set, text: string) -> (nullable: bool) {
+	trimmed := strings.trim_left_space(text)
+	if trimmed == "" do return true
+	set[trimmed[0]] = true
+	return false
+}
+
+// the bytes `parts` can begin with, and whether they can match nothing at all
+first_of :: proc(syntax: ^Syntax, parts: []Syntax_Part, set: ^Byte_Set) -> (nullable: bool) {
+	for index := 0; index < len(parts); index += 1 {
+		part := parts[index]
+		switch part.kind {
+		case .Literal:
+			if !add_first_byte(set, part.text) do return false
+		case .Name:
+			for character in 0 ..< 256 do if is_word(u8(character)) && !(character >= '0' && character <= '9') do set[character] = true
 			return false
+		case .Number, .Float:
+			for character in '0' ..= '9' do set[character] = true
+			return false
+		case .Quoted, .Escaped:
+			set['"'] = true
+			return false
+		case .Char:
+			set['\''] = true
+			return false
+		case .Slot, .SlotList, .Head, .Tail:
+			for kind in part.allow do merge_bytes(set, syntax.first[kind])
+			if syntax.group_open != "" do add_first_byte(set, syntax.group_open)
+			if part.kind == .Slot || part.kind == .Head do return false
+			// a list may be empty, and may be written before its first item
+			if part.before || part.wrap do add_first_byte(set, part.text)
+			if part.empty != "" do add_first_byte(set, part.empty)
+		case .Newline:
+			set['\n'] = true
+		case .Indent, .Dedent:
+		case .Optional:
+			group, rest := parts[index + 1:][:part.length], parts[index + 1 + int(part.length):]
+			rest_set: Byte_Set
+			rest_nullable := first_of(syntax, rest, &rest_set)
+			group_nullable := first_of(syntax, group, set)
+			if group_nullable do merge_bytes(set, rest_set)
+			if add_first_byte(set, part.text) do merge_bytes(set, rest_set)
+			return rest_nullable
 		}
-		for index := 0; index < len(parts); index += 1 {
-			part := parts[index]
-			switch part.kind {
-			case .Literal:
-				if !add_text(set, part.text) do return false
-			case .Name:
-				for character in 0 ..< 256 do if is_word(u8(character)) && !(character >= '0' && character <= '9') do set[character] = true
-				return false
-			case .Number, .Float:
-				for character in '0' ..= '9' do set[character] = true
-				return false
-			case .Quoted, .Escaped:
-				set['"'] = true
-				return false
-			case .Char:
-				set['\''] = true
-				return false
-			case .Slot, .SlotList, .Head, .Tail:
-				for kind in part.allow do merge_bytes(set, syntax.first[kind])
-				if syntax.group_open != "" do add_text(set, syntax.group_open)
-				if part.kind == .Slot || part.kind == .Head do return false
-				// a list may be empty, and may be written before its first item
-				if part.before || part.wrap do add_text(set, part.text)
-				if part.empty != "" do add_text(set, part.empty)
-			case .Newline:
-				set['\n'] = true
-			case .Indent, .Dedent:
-			case .Optional:
-				group, rest := parts[index + 1:][:part.length], parts[index + 1 + int(part.length):]
-				rest_set: Byte_Set
-				rest_nullable := first_of(syntax, rest, &rest_set)
-				group_nullable := first_of(syntax, group, set)
-				if group_nullable do merge_bytes(set, rest_set)
-				if add_text(set, part.text) do merge_bytes(set, rest_set)
-				return rest_nullable
-			}
-		}
-		return true
 	}
+	return true
+}
+
+// The bytes each kind's rule can begin with, so the parser doesn't try a kind that can't match what's
+// next. Worked out by iterating to a fixed point, because a rule starts with whatever its first
+// slot's kinds start with. Anything that can't be told (a rule that may be empty) allows every byte.
+compute_first_bytes :: proc(syntax: ^Syntax) {
+	compute_leads(syntax)
 	for changed := true; changed; {
 		changed = false
 		for kind in Node_Kind {
@@ -320,7 +328,11 @@ compute_first_bytes :: proc(syntax: ^Syntax) {
 		if first_of(syntax, alternate.parts[1:], &set) do any_byte(&set)
 		merge_bytes(&syntax.follow[alternate.kind], set)
 	}
-	// per byte, the kinds that can start with it
+	compute_start_tables(syntax)
+}
+
+// per byte, the kinds that can start with it
+compute_start_tables :: proc(syntax: ^Syntax) {
 	syntax.plain, syntax.postfix = {}, {}
 	syntax.starts, syntax.continues = {}, {}
 	for kind in Node_Kind {
@@ -387,6 +399,15 @@ compile_syntax :: proc(syntax: ^Syntax) {
 	for alternate in syntax.alternates do reserve_rule(syntax, alternate.parts)
 }
 
+// one `key = value` line of a syntax file, with where its pieces are in the file for the diagnostics
+Syntax_Line :: struct {
+	key, value:  string,
+	key_start:   int,
+	key_end:     int,
+	value_start: int,
+	end:         int,
+}
+
 load_line :: proc(loader: ^Syntax_Loader, line_start, line_end: int, defined: ^bit_set[Node_Kind]) {
 	line := strings.trim_right(loader.source[line_start:line_end], "\r")
 	content := strings.trim_space(line)
@@ -398,73 +419,91 @@ load_line :: proc(loader: ^Syntax_Loader, line_start, line_end: int, defined: ^b
 	}
 	key := strings.trim_space(line[:equals])
 	key_start := line_start + strings.index(line, key)
-	value_start := line_start + equals + 1
-	value := strings.trim_space(line[equals + 1:])
-
+	entry := Syntax_Line {
+		key         = key,
+		value       = strings.trim_space(line[equals + 1:]),
+		key_start   = key_start,
+		key_end     = key_start + len(key),
+		value_start = line_start + equals + 1,
+		end         = line_start + len(line),
+	}
 	if kind, is_kind := kind_by_name(key); is_kind {
-		if kind in defined^ {
-			loader_error(loader, key_start, key_start + len(key), "second rule for `%s`", key)
-			return
-		}
-		defined^ += {kind}
-		tokens, ok := tokenize_rule(loader, value_start, line_start + len(line))
-		if ok do loader.syntax.rules[kind] = load_rule(loader, kind, tokens, key_start, key_start + len(key))
+		load_kind_rule(loader, entry, kind, defined)
 		return
 	}
+	if strings.has_prefix(key, "directive.") do load_directive_line(loader, entry)
+	else if !load_alternate_line(loader, entry) do load_setting(loader, entry)
+}
 
-	syntax := loader.syntax
-	// `call.pipe = first ' |> ' function '(' rest*', ' ')'`: another way to write a kind
-	if dot := strings.index_byte(key, '.'); dot > 0 && !strings.has_prefix(key, "directive.") {
-		kind, is_kind := kind_by_name(key[:dot])
-		name := key[dot + 1:]
-		skin := false
-		for primitive in PRIMITIVE_NAMES do if primitive != "" && primitive == name && key[:dot] == "type" do skin = true
-		if is_kind && !skin {
-			if !all_words(name) || name == "" {
-				loader_error(loader, key_start, key_start + len(key), "a name for another way to write `%s` is one word, like `%s.pipe`", key[:dot], key[:dot])
-				return
-			}
-			tokens, ok := tokenize_rule(loader, value_start, line_start + len(line))
-			if ok do load_alternate(loader, kind, name, tokens, key_start, key_start + len(key))
-			return
-		}
-	}
-	// `directive.macro = '@macro' [newline target]`: how this syntax writes one directive
-	if strings.has_prefix(key, "directive.") {
-		name := key[len("directive."):]
-		if find_directive(name) == nil || !all_words(name) {
-			names := make([dynamic]string, 0, len(DIRECTIVES), loader.temporary)
-			for info in DIRECTIVES do append(&names, info.name)
-			loader_error(loader, key_start, key_start + len(key), "no directive `%s`; the directives are %s", name, strings.join(names[:], ", ", loader.temporary))
-			return
-		}
-		for index := 0; index < len(syntax.directives); index += 1 {
-			if syntax.directives[index].name != name do continue
-			if index >= loader.inherited_directives {
-				loader_error(loader, key_start, key_start + len(key), "second rule for `%s`", key)
-				return
-			}
-			ordered_remove(&syntax.directives, index) // the parent's spelling is replaced by this one
-			loader.inherited_directives -= 1
-			break
-		}
-		tokens, ok := tokenize_rule(loader, value_start, line_start + len(line))
-		if !ok do return
-		parts := load_rule(loader, .Directive, tokens, key_start, key_start + len(key), name)
-		if len(parts) == 0 || parts[0].kind != .Literal {
-			loader_error(loader, key_start, key_start + len(key), "a rule for one directive starts with the text that says which: `directive.%s = '@%s' ...`", name, name)
-			return
-		}
-		append(&syntax.directives, Directive_Rule{strings.clone(name, loader.arena), parts})
+// `while = 'while ' condition ...`: how this syntax writes one kind
+load_kind_rule :: proc(loader: ^Syntax_Loader, entry: Syntax_Line, kind: Node_Kind, defined: ^bit_set[Node_Kind]) {
+	if kind in defined^ {
+		loader_error(loader, entry.key_start, entry.key_end, "second rule for `%s`", entry.key)
 		return
 	}
+	defined^ += {kind}
+	tokens, ok := tokenize_rule(loader, entry.value_start, entry.end)
+	if ok do loader.syntax.rules[kind] = load_rule(loader, kind, tokens, entry.key_start, entry.key_end)
+}
+
+// `call.pipe = first ' |> ' function '(' rest*', ' ')'`: another way to write a kind. False when the key is not one
+load_alternate_line :: proc(loader: ^Syntax_Loader, entry: Syntax_Line) -> bool {
+	dot := strings.index_byte(entry.key, '.')
+	if dot <= 0 do return false
+	kind, is_kind := kind_by_name(entry.key[:dot])
+	name := entry.key[dot + 1:]
+	// `type.f64 = double` is a spelling of a primitive, not an alternate of a kind
+	if entry.key[:dot] == "type" do for primitive in PRIMITIVE_NAMES do if primitive != "" && primitive == name do return false
+	if !is_kind do return false
+	if !all_words(name) || name == "" {
+		loader_error(loader, entry.key_start, entry.key_end, "a name for another way to write `%s` is one word, like `%s.pipe`", entry.key[:dot], entry.key[:dot])
+		return true
+	}
+	tokens, ok := tokenize_rule(loader, entry.value_start, entry.end)
+	if ok do load_alternate(loader, kind, name, tokens, entry.key_start, entry.key_end)
+	return true
+}
+
+// `directive.macro = '@macro' [newline target]`: how this syntax writes one directive
+load_directive_line :: proc(loader: ^Syntax_Loader, entry: Syntax_Line) {
+	syntax := loader.syntax
+	name := entry.key[len("directive."):]
+	if find_directive(name) == nil || !all_words(name) {
+		names := make([dynamic]string, 0, len(DIRECTIVES), loader.temporary)
+		for info in DIRECTIVES do append(&names, info.name)
+		loader_error(loader, entry.key_start, entry.key_end, "no directive `%s`; the directives are %s", name, strings.join(names[:], ", ", loader.temporary))
+		return
+	}
+	for index := 0; index < len(syntax.directives); index += 1 {
+		if syntax.directives[index].name != name do continue
+		if index >= loader.inherited_directives {
+			loader_error(loader, entry.key_start, entry.key_end, "second rule for `%s`", entry.key)
+			return
+		}
+		ordered_remove(&syntax.directives, index) // the parent's spelling is replaced by this one
+		loader.inherited_directives -= 1
+		break
+	}
+	tokens, ok := tokenize_rule(loader, entry.value_start, entry.end)
+	if !ok do return
+	parts := load_rule(loader, .Directive, tokens, entry.key_start, entry.key_end, name)
+	if len(parts) == 0 || parts[0].kind != .Literal {
+		loader_error(loader, entry.key_start, entry.key_end, "a rule for one directive starts with the text that says which: `directive.%s = '@%s' ...`", name, name)
+		return
+	}
+	append(&syntax.directives, Directive_Rule{strings.clone(name, loader.arena), parts})
+}
+
+// the settings: name, title, extension, comment, layout, spacing, group, and the spellings of the primitive types
+load_setting :: proc(loader: ^Syntax_Loader, entry: Syntax_Line) {
+	syntax, key, value := loader.syntax, entry.key, entry.value
 	switch key {
 	case "name":
 		syntax.name = value
 	case "title":
 		syntax.title = value
 	case "extension":
-		if len(value) < 2 || value[0] != '.' do loader_error(loader, value_start, line_start + len(line), "an extension starts with a dot, like `.fmy`")
+		if len(value) < 2 || value[0] != '.' do loader_error(loader, entry.value_start, entry.end, "an extension starts with a dot, like `.fmy`")
 		syntax.extension = value
 	case "extends":
 		// handled before the first line (find_extends)
@@ -475,7 +514,7 @@ load_line :: proc(loader: ^Syntax_Loader, line_start, line_end: int, defined: ^b
 	case "spacing":
 		lines, ok := strconv.parse_int(value)
 		if !ok || lines < 0 || lines > 3 {
-			loader_error(loader, value_start, line_start + len(line), "spacing is how many blank lines go around a procedure: 0 to 3")
+			loader_error(loader, entry.value_start, entry.end, "spacing is how many blank lines go around a procedure: 0 to 3")
 			return
 		}
 		syntax.spacing = lines
@@ -484,13 +523,13 @@ load_line :: proc(loader: ^Syntax_Loader, line_start, line_end: int, defined: ^b
 		case "lines":  syntax.layout = .Lines
 		case "indent": syntax.layout = .Indent
 		case "free":   syntax.layout = .Free
-		case:          loader_error(loader, value_start, line_start + len(line), "layout is `lines`, `indent` or `free`")
+		case:          loader_error(loader, entry.value_start, entry.end, "layout is `lines`, `indent` or `free`")
 		}
 	case "group":
-		tokens, ok := tokenize_rule(loader, value_start, line_start + len(line))
+		tokens, ok := tokenize_rule(loader, entry.value_start, entry.end)
 		if !ok do return
 		if len(tokens) != 2 || tokens[0].kind != .Literal || tokens[1].kind != .Literal {
-			loader_error(loader, value_start, line_start + len(line), "group is two literals, like `group = '(' ')'`")
+			loader_error(loader, entry.value_start, entry.end, "group is two literals, like `group = '(' ')'`")
 			return
 		}
 		syntax.group_open, syntax.group_close = tokens[0].text, tokens[1].text
@@ -498,7 +537,7 @@ load_line :: proc(loader: ^Syntax_Loader, line_start, line_end: int, defined: ^b
 		// `type.f64 = double`: what this syntax calls a primitive type
 		for name, kind in PRIMITIVE_NAMES do if name != "" && strings.has_prefix(key, "type.") && name == key[len("type."):] && kind != .Allocator {
 			if value == "" || !all_words(value) {
-				loader_error(loader, value_start, line_start + len(line), "a type's spelling is one word, like `%s = double`", key)
+				loader_error(loader, entry.value_start, entry.end, "a type's spelling is one word, like `%s = double`", key)
 				return
 			}
 			syntax.skin_names[value] = name
@@ -510,8 +549,8 @@ load_line :: proc(loader: ^Syntax_Loader, line_start, line_end: int, defined: ^b
 		for name, kind in KIND_NAMES do if kind != .None do append(&kinds, name)
 		loader_error(
 			loader,
-			key_start,
-			key_start + len(key),
+			entry.key_start,
+			entry.key_end,
 			"unknown setting `%s`: settings are name, title, extension, comment, layout, spacing and group, `type.f64 = double` gives a primitive type another spelling, and rules are named after node kinds (%s)",
 			key,
 			strings.join(kinds[:], ", ", loader.temporary),
@@ -649,6 +688,77 @@ tokenize_rule :: proc(loader: ^Syntax_Loader, start, end: int) -> (tokens: [dyna
 	return tokens, true
 }
 
+// The suffixes after a field in a rule: `:string` `:escaped` `:number`, `*separator` `+separator`, `!kind`, `|'empty'`.
+// `position` is the field's token on the way in and the last token of its suffixes on the way out
+load_suffixes :: proc(loader: ^Syntax_Loader, tokens: []Rule_Token, position: ^int, field: Field, part: ^Syntax_Part) -> (has_separator: bool) {
+	index := position^
+	defer position^ = index
+	suffixes: for index + 1 < len(tokens) {
+		suffix := tokens[index + 1]
+		if suffix.kind == .Word || suffix.kind == .Literal || suffix.kind == .Open_Bracket || suffix.kind == .Close_Bracket do break
+		index += 1
+		if index + 1 >= len(tokens) {
+			loader_error(loader, suffix.start, suffix.end, "`%s` needs something after it", suffix.text)
+			break
+		}
+		argument := tokens[index + 1]
+		index += 1
+		#partial switch suffix.kind {
+		case .Colon:
+			format, known := Syntax_Part_Kind.Name, true
+			switch argument.text {
+			case "word":    format = .Name
+			case "string":  format = .Quoted
+			case "char":    format = .Char
+			case "escaped": format = .Escaped
+			case "number":  format = .Number
+			case "float":   format = .Float
+			case:           known = false
+			}
+			if field.kind != .Atom || argument.kind != .Word || !known {
+				loader_error(loader, suffix.start, argument.end, "`:word`, `:string`, `:escaped`, `:number` and `:float` go after a name or text field")
+				continue suffixes
+			}
+			part.kind = format
+		case .Star, .Plus:
+			if field.kind != .List {
+				loader_error(loader, suffix.start, argument.end, "`%s` goes after a list field", suffix.text)
+				continue suffixes
+			}
+			part.before = suffix.kind == .Plus
+			if argument.kind == .Word && argument.text == "line" {
+				part.text = "\n"
+			} else if argument.kind == .Literal {
+				part.text = argument.text
+				// `fields*','line`: one item to a line, each followed by its comma
+				if index + 1 < len(tokens) && tokens[index + 1].kind == .Word && tokens[index + 1].text == "line" {
+					part.wrap = true
+					part.text = strings.trim_right_space(argument.text)
+					index += 1
+				}
+			} else {
+				loader_error(loader, argument.start, argument.end, "a separator is a literal like ', ' or `line`")
+				continue suffixes
+			}
+			has_separator = true
+		case .Bang:
+			excluded, known := kind_by_name(argument.text)
+			if field.kind == .Atom || argument.kind != .Word || !known || excluded not_in field.allow {
+				loader_error(loader, suffix.start, argument.end, "`!kind` goes after a field that can hold that kind")
+				continue suffixes
+			}
+			part.bare -= {excluded}
+		case .Bar:
+			if field.kind != .List || argument.kind != .Literal {
+				loader_error(loader, suffix.start, argument.end, "`|'text'` goes after a list field: the text that stands for an empty list")
+				continue suffixes
+			}
+			part.empty = argument.text
+		}
+	}
+	return has_separator
+}
+
 // `implied` is the name of a directive whose rule spells it out, so the rule doesn't use the `name` field
 // `alternate` is another way to write a kind: it also has `first` and `rest`, the first item of the kind's list and the others
 load_rule :: proc(loader: ^Syntax_Loader, kind: Node_Kind, tokens: [dynamic]Rule_Token, key_start, key_end: int, implied := "", alternate := false) -> []Syntax_Part {
@@ -746,71 +856,7 @@ load_rule :: proc(loader: ^Syntax_Loader, kind: Node_Kind, tokens: [dynamic]Rule
 		case .List:  part = {kind = .SlotList, slot = field.slot, allow = field.allow, bare = field.allow}
 		}
 
-		// suffixes: :string :escaped :number, *separator +separator, !kind, |empty
-		has_separator := false
-		suffixes: for index + 1 < len(tokens) {
-			suffix := tokens[index + 1]
-			if suffix.kind == .Word || suffix.kind == .Literal || suffix.kind == .Open_Bracket || suffix.kind == .Close_Bracket do break
-			index += 1
-			if index + 1 >= len(tokens) {
-				loader_error(loader, suffix.start, suffix.end, "`%s` needs something after it", suffix.text)
-				break
-			}
-			argument := tokens[index + 1]
-			index += 1
-			#partial switch suffix.kind {
-			case .Colon:
-				format, known := Syntax_Part_Kind.Name, true
-				switch argument.text {
-				case "word":    format = .Name
-				case "string":  format = .Quoted
-				case "char":    format = .Char
-				case "escaped": format = .Escaped
-				case "number":  format = .Number
-				case "float":   format = .Float
-				case:           known = false
-				}
-				if field.kind != .Atom || argument.kind != .Word || !known {
-					loader_error(loader, suffix.start, argument.end, "`:word`, `:string`, `:escaped`, `:number` and `:float` go after a name or text field")
-					continue suffixes
-				}
-				part.kind = format
-			case .Star, .Plus:
-				if field.kind != .List {
-					loader_error(loader, suffix.start, argument.end, "`%s` goes after a list field", suffix.text)
-					continue suffixes
-				}
-				part.before = suffix.kind == .Plus
-				if argument.kind == .Word && argument.text == "line" {
-					part.text = "\n"
-				} else if argument.kind == .Literal {
-					part.text = argument.text
-					// `fields*','line`: one item to a line, each followed by its comma
-					if index + 1 < len(tokens) && tokens[index + 1].kind == .Word && tokens[index + 1].text == "line" {
-						part.wrap = true
-						part.text = strings.trim_right_space(argument.text)
-						index += 1
-					}
-				} else {
-					loader_error(loader, argument.start, argument.end, "a separator is a literal like ', ' or `line`")
-					continue suffixes
-				}
-				has_separator = true
-			case .Bang:
-				excluded, known := kind_by_name(argument.text)
-				if field.kind == .Atom || argument.kind != .Word || !known || excluded not_in field.allow {
-					loader_error(loader, suffix.start, argument.end, "`!kind` goes after a field that can hold that kind")
-					continue suffixes
-				}
-				part.bare -= {excluded}
-			case .Bar:
-				if field.kind != .List || argument.kind != .Literal {
-					loader_error(loader, suffix.start, argument.end, "`|'text'` goes after a list field: the text that stands for an empty list")
-					continue suffixes
-				}
-				part.empty = argument.text
-			}
-		}
+		has_separator := load_suffixes(loader, tokens[:], &index, field, &part)
 		switch {
 		case list_role == "first":
 			if has_separator do loader_error(loader, token.start, token.end, "`first` is one item: it has no separator")

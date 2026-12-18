@@ -25,10 +25,15 @@ is_small :: proc(generator: ^Generator, type: lang.Type) -> bool {
 	return false
 }
 
-// an operation's text, in parentheses; a c_integer back to the type's size when it's a narrow one
+// `text` in parentheses, unless nothing surrounds it
+parenthesized :: proc(generator: ^Generator, text: string, bare: bool) -> string {
+	return bare ? text : temporary(generator, "(%s)", text)
+}
+
+// an operation's text, in parentheses; cut back to the type's size when it's a narrow one
 operation :: proc(generator: ^Generator, type: lang.Type, text: string, bare: bool) -> string {
 	if is_small(generator, type) do return temporary(generator, "((%s)(%s))", c_type_name(generator, type), text)
-	return bare ? text : temporary(generator, "(%s)", text)
+	return parenthesized(generator, text, bare)
 }
 
 number_literal :: proc(generator: ^Generator, text: string, type: lang.Type, is_float_literal: bool) -> string {
@@ -79,7 +84,7 @@ plain_value :: proc(generator: ^Generator, expression: lang.Node_Id, bare: bool)
 	case .Negate:
 		return operation(generator, type, temporary(generator, "-%s", value(generator, first)), bare)
 	case .Not:
-		return bare ? temporary(generator, "!%s", value(generator, first)) : temporary(generator, "(!%s)", value(generator, first))
+		return parenthesized(generator, temporary(generator, "!%s", value(generator, first)), bare)
 	case .BitNot:
 		return operation(generator, type, temporary(generator, "~%s", value(generator, first)), bare)
 	case .AddressOf:
@@ -147,7 +152,7 @@ binary_value :: proc(generator: ^Generator, expression: lang.Node_Id, bare: bool
 	#partial switch node.kind {
 	case .Add, .Subtract, .Multiply, .ShiftLeft: return operation(generator, tree.types[expression], text, bare)
 	}
-	return bare ? text : temporary(generator, "(%s)", text)
+	return parenthesized(generator, text, bare)
 }
 
 // `point.x`, `pointer.x`, `Color.Red`, `points[i].x` for an #soa array

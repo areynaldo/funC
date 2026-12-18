@@ -162,6 +162,8 @@ TOKEN_TYPES := [lang.Token_Kind]string {
 	.Property  = "property",
 }
 
+TOKEN_MODIFIERS := [?]string{"declaration"}
+
 Position :: struct {
 	line:      int,
 	character: int,
@@ -294,6 +296,11 @@ decode :: proc(body: []byte, $T: typeid) -> (T, bool) {
 
 // ---- diagnostics ----
 
+// how many UTF-16 code units a character takes: LSP counts columns in them
+utf16_width :: proc(character: rune) -> int {
+	return character >= 0x10000 ? 2 : 1
+}
+
 // LSP positions are (line, UTF-16 code unit); the core works in byte offsets
 lsp_position :: proc(text: string, offset: int) -> Position {
 	position: Position
@@ -302,7 +309,7 @@ lsp_position :: proc(text: string, offset: int) -> Position {
 			position.line += 1
 			position.character = 0
 		} else {
-			position.character += character >= 0x10000 ? 2 : 1
+			position.character += utf16_width(character)
 		}
 	}
 	return position
@@ -345,7 +352,7 @@ encode_tokens :: proc(document: ^Document) -> []u32 {
 	previous_line, previous_character := 0, 0
 	utf16_length :: proc(text: string) -> int {
 		length := 0
-		for rune_value in text do length += rune_value >= 0x10000 ? 2 : 1
+		for rune_value in text do length += utf16_width(rune_value)
 		return length
 	}
 	for token, index in tokens {
@@ -353,7 +360,7 @@ encode_tokens :: proc(document: ^Document) -> []u32 {
 			if rune_value == '\n' {
 				line, character = line + 1, 0
 			} else {
-				character += rune_value >= 0x10000 ? 2 : 1
+				character += utf16_width(rune_value)
 			}
 		}
 		offset = int(token.start)
@@ -377,6 +384,7 @@ update_document :: proc(uri: string, document: ^Document, text: string) {
 	text := strings.clone(incoming, lang.tree_allocator(next))
 	root, diagnostics := lang.parse(next, syntax_for_uri(uri), text)
 	lang.assign_uids(next, root, document.tree, document.root)
+	lang.carry_annotations(next, document.tree)
 	document.tree, document.spare = next, document.tree
 	document.text, document.root = text, root
 	// metaprograms and macros are expanded into the program that is checked (the views still print the
@@ -450,6 +458,69 @@ report_syntax_file :: proc(path, text: string, diagnostics: []lang.Diagnostic) {
 
 // ---- dispatch ----
 
+// a syntax file or a project file being edited is handled as such; false for a program
+file_changed :: proc(uri, text: string) -> bool {
+	if is_syntax_file(uri) do syntax_file_changed(uri, text)
+	else if is_project_file(uri) do project_file_changed(uri, text)
+	else do return false
+	return true
+}
+
+// the server's answer to `initialize`: loads the syntaxes the client names and the workspace's project
+initialize :: proc(body: []byte) -> Initialize_Result {
+	if params, ok := decode(body, Initialize_Params); ok {
+		for directory in params.initialization_options.syntax_directories {
+			lang.load_syntax_directory(directory, report_syntax_file)
+		}
+		// the workspace's project says which views to offer and brings its own syntaxes
+		if params.root_uri != "" {
+			workspace_project, _, _ = lang.find_project(uri_path(params.root_uri))
+			lang.load_project_syntaxes(&workspace_project, report_syntax_file)
+		}
+	}
+	result: Initialize_Result
+	result.capabilities.text_document_sync = 1
+	result.capabilities.semantic_tokens.legend.token_types = slice.enumerated_array(&TOKEN_TYPES)
+	result.capabilities.semantic_tokens.legend.token_modifiers = TOKEN_MODIFIERS[:]
+	result.capabilities.semantic_tokens.full = true
+	result.server_info.name = "funC"
+	return result
+}
+
+// funC/convert: parse text in one syntax, print it in another
+convert_request :: proc(id: json.Value, body: []byte) {
+	params, ok := decode(body, Convert_Params)
+	from, to := lang.find_syntax(params.from), lang.find_syntax(params.to)
+	if !ok || from == nil || to == nil {
+		respond_error(id, -32602, fmt.tprintf("funC/convert: no syntax named %q or %q", params.from, params.to))
+		return
+	}
+	lang.tree_reset(&request_tree)
+	root, diagnostics := lang.parse(&request_tree, from, params.text)
+	respond(id, Convert_Result{root != 0, lang.print_tree(&request_tree, to, root, context.temp_allocator), len(diagnostics)})
+}
+
+// funC/compile: parse, check and compile to C89
+compile_request :: proc(id: json.Value, body: []byte) {
+	params, ok := decode(body, Compile_Params)
+	from := lang.find_syntax(params.from)
+	if !ok || from == nil {
+		respond_error(id, -32602, fmt.tprintf("funC/compile: no syntax named %q", params.from))
+		return
+	}
+	lang.tree_reset(&request_tree)
+	root, diagnostics := lang.parse(&request_tree, from, params.text)
+	lang.check(&request_tree, root, &diagnostics)
+	output: string
+	if root != 0 && len(diagnostics) == 0 do output = c89.generate(&request_tree, root, &diagnostics, context.temp_allocator)
+	errors := make([]string, len(diagnostics), context.temp_allocator)
+	for diagnostic, index in diagnostics {
+		line, column := lang.line_column(params.text, diagnostic.start)
+		errors[index] = fmt.tprintf("%d:%d: %s", line, column, lang.diagnostic_text(diagnostic, from))
+	}
+	respond(id, Compile_Result{root != 0 && len(diagnostics) == 0, output, errors})
+}
+
 handle :: proc(body: []byte) {
 	message: Message
 	if json.unmarshal(body, &message, allocator = context.temp_allocator) != nil {
@@ -459,23 +530,7 @@ handle :: proc(body: []byte) {
 
 	switch message.method {
 	case "initialize":
-		if params, ok := decode(body, Initialize_Params); ok {
-			for directory in params.initialization_options.syntax_directories {
-				lang.load_syntax_directory(directory, report_syntax_file)
-			}
-			// the workspace's project says which views to offer and brings its own syntaxes
-			if params.root_uri != "" {
-				workspace_project, _, _ = lang.find_project(uri_path(params.root_uri))
-				lang.load_project_syntaxes(&workspace_project, report_syntax_file)
-			}
-		}
-		result: Initialize_Result
-		result.capabilities.text_document_sync = 1
-		result.capabilities.semantic_tokens.legend.token_types = slice.enumerated_array(&TOKEN_TYPES)
-		result.capabilities.semantic_tokens.legend.token_modifiers = {"declaration"}
-		result.capabilities.semantic_tokens.full = true
-		result.server_info.name = "funC"
-		respond(message.id, result)
+		respond(message.id, initialize(body))
 
 	case "initialized":
 
@@ -488,21 +543,15 @@ handle :: proc(body: []byte) {
 	case "textDocument/didOpen":
 		if params, ok := decode(body, Document_Params); ok {
 			uri, text := params.text_document.uri, params.text_document.text
-			if is_syntax_file(uri) do syntax_file_changed(uri, text)
-			else if is_project_file(uri) do project_file_changed(uri, text)
-			else do open_document(uri, text)
+			if !file_changed(uri, text) do open_document(uri, text)
 		}
 
 	case "textDocument/didChange":
 		if params, ok := decode(body, Document_Params); ok && len(params.content_changes) > 0 {
 			uri := params.text_document.uri
 			text := params.content_changes[len(params.content_changes) - 1].text
-			if is_syntax_file(uri) {
-				syntax_file_changed(uri, text)
-			} else if is_project_file(uri) {
-				project_file_changed(uri, text)
-			} else if document := documents[uri]; document != nil {
-				update_document(uri, document, text)
+			if !file_changed(uri, text) {
+				if document := documents[uri]; document != nil do update_document(uri, document, text)
 			}
 		}
 
@@ -527,38 +576,12 @@ handle :: proc(body: []byte) {
 		for syntax, index in offered do infos[index] = {syntax.name, syntax.title, syntax.extension}
 		respond(message.id, infos)
 
-	// funC/convert: parse text in one syntax, print it in another. The client uses it
-	// to render .func files as views and to turn a saved view back into .func
+	// the client renders .func files as views with this, and turns a saved view back into .func
 	case "funC/convert":
-		params, ok := decode(body, Convert_Params)
-		from, to := lang.find_syntax(params.from), lang.find_syntax(params.to)
-		if !ok || from == nil || to == nil {
-			respond_error(message.id, -32602, fmt.tprintf("funC/convert: no syntax named %q or %q", params.from, params.to))
-			return
-		}
-		lang.tree_reset(&request_tree)
-		root, diagnostics := lang.parse(&request_tree, from, params.text)
-		respond(message.id, Convert_Result{root != 0, lang.print_tree(&request_tree, to, root, context.temp_allocator), len(diagnostics)})
+		convert_request(message.id, body)
 
-	// funC/compile: parse, check and compile to C89
 	case "funC/compile":
-		params, ok := decode(body, Compile_Params)
-		from := lang.find_syntax(params.from)
-		if !ok || from == nil {
-			respond_error(message.id, -32602, fmt.tprintf("funC/compile: no syntax named %q", params.from))
-			return
-		}
-		lang.tree_reset(&request_tree)
-		root, diagnostics := lang.parse(&request_tree, from, params.text)
-		lang.check(&request_tree, root, &diagnostics)
-		output: string
-		if root != 0 && len(diagnostics) == 0 do output = c89.generate(&request_tree, root, &diagnostics, context.temp_allocator)
-		errors := make([]string, len(diagnostics), context.temp_allocator)
-		for diagnostic, index in diagnostics {
-			line, column := lang.line_column(params.text, diagnostic.start)
-			errors[index] = fmt.tprintf("%d:%d: %s", line, column, lang.diagnostic_text(diagnostic, from))
-		}
-		respond(message.id, Compile_Result{root != 0 && len(diagnostics) == 0, output, errors})
+		compile_request(message.id, body)
 
 	case:
 		if message.id != nil do respond_error(message.id, -32601, fmt.tprintf("method not found: %s", message.method))

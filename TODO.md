@@ -50,10 +50,11 @@ Guiding rules:
 
 ## 3. Annotation tables
 
-- [ ] Add one `Annotation_Table` per key (`key`, `kind`, `uids`, `values`), sorted by uid.
-- [ ] Add a registry where plugins register annotation keys and their value kinds.
-- [ ] Step through the annotation tables alongside the node walk instead of looking each node up.
-- [ ] Move comments into an annotation table (`key = "comment"`). Today they are a `comment` index on each node, into `Tree.comments`.
+- [x] One `Annotation_Table` per key (`uids` sorted, `values`), indexed by the key's id (`lang/annotations.odin`). Values are flags, integers or texts (an atom). `annotate`, `annotation`, `remove_annotation`.
+- [x] A registry where plugins register annotation keys and their value kinds (`register_annotation_key`). A key keeps its kind: registering it again with another one fails.
+- [x] `Annotation_Cursor` steps through one table beside a walk: a step per node in uid order, a binary search when asked out of order. `carry_annotations(tree, previous)` keeps them across a re-parse for the nodes that kept their uid (the LSP calls it after `assign_uids`).
+- [x] A directive whose name is a registered key is kept as data instead of being an error: `#owner("ana") main :: proc() {}`. The checker only holds it to the key's kind of value; `collect_directive_annotations` puts it on the declaration.
+- [ ] Move comments into an annotation table (`key = "comment"`). Today they are a `comment` index on each node, into `Tree.comments`. Not done: the parser attaches comments while it parses, before nodes have uids, and a table is keyed by uid. It needs the comments held aside during the parse and attached after `assign_uids`, and a text value that can hold doc, note and trailing together.
 
 ## 4. Syntaxes loaded from files
 

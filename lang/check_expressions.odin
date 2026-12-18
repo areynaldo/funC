@@ -13,11 +13,9 @@ parse_integer :: proc(text: string) -> (i64, bool) {
 }
 
 // the biggest value each integer type holds, for literals
-INTEGER_MAXIMUM := [Type_Kind]i64 {
-	.I32 = 2147483647, .I16 = 32767, .I8 = 127, .I64 = max(i64),
-	.U8 = 255, .U16 = 65535, .U32 = 4294967295, .U64 = max(i64),
-	.Invalid = 0, .None = 0, .Nil = 0, .Bool = 0, .F32 = 0, .F64 = 0, .String = 0, .CString = 0, .RawPtr = 0, .Allocator = 0, .Tuple = 0,
-	.Array = 0, .Soa_Array = 0, .Slice = 0, .Dynamic_Array = 0, .Map = 0, .Pointer = 0, .Procedure = 0, .Struct = 0, .Union = 0, .Enum = 0, .Bit_Set = 0, .Distinct = 0,
+INTEGER_MAXIMUM := #partial [Type_Kind]i64 {
+.I32 = 2147483647, .I16 = 32767, .I8 = 127, .I64 = max(i64),
+.U8 = 255, .U16 = 65535, .U32 = 4294967295, .U64 = max(i64),
 }
 
 ARITHMETIC :: bit_set[Node_Kind] {
@@ -51,7 +49,7 @@ is_untyped :: proc(checker: ^Checker, expression: Node_Id) -> bool {
 	case .Negate:
 		return is_untyped(checker, Node_Id(node.slots[0]))
 	case .Identifier:
-		symbol, found := lookup(checker, atom_text(tree, node.atom))
+		symbol, found := lookup(checker, node.atom)
 		return found && symbol.kind == .Constant && symbol.node != 0 && is_untyped(checker, Node_Id(tree.nodes[symbol.node].slots[0]))
 	case .Add, .Subtract, .Multiply, .Divide, .Remainder:
 		return is_untyped(checker, Node_Id(node.slots[0])) && is_untyped(checker, Node_Id(node.slots[1]))
@@ -67,12 +65,12 @@ is_constant :: proc(checker: ^Checker, expression: Node_Id) -> bool {
 	case .IntegerLiteral:
 		return true
 	case .Identifier:
-		symbol, found := lookup(checker, atom_text(tree, node.atom))
+		symbol, found := lookup(checker, node.atom)
 		return found && symbol.kind == .Constant
 	case .Selector:
 		base := tree.nodes[node.slots[0]]
 		if base.kind != .Identifier do return false
-		symbol, found := lookup(checker, atom_text(tree, base.atom))
+		symbol, found := lookup(checker, base.atom)
 		return found && symbol.kind == .Type_Name
 	case .Negate, .BitNot:
 		return is_constant(checker, Node_Id(node.slots[0]))
@@ -256,7 +254,7 @@ equality_type :: proc(checker: ^Checker, expression: Node_Id, left, right: Type)
 identifier_type :: proc(checker: ^Checker, expression: Node_Id, hint: Type) -> Type {
 	tree := checker.tree
 	name := atom_text(tree, tree.nodes[expression].atom)
-	symbol, found := lookup(checker, name)
+	symbol, found := lookup(checker, tree.nodes[expression].atom)
 	switch {
 	case !found:
 		undefined_name(checker, expression, name)
@@ -287,7 +285,7 @@ selector_type :: proc(checker: ^Checker, selector: Node_Id) -> Type {
 	base := Node_Id(node.slots[0])
 	name := atom_text(tree, node.atom)
 	if base_node := tree.nodes[base]; base_node.kind == .Identifier {
-		if symbol, found := lookup(checker, atom_text(tree, base_node.atom)); found {
+		if symbol, found := lookup(checker, base_node.atom); found {
 			#partial switch symbol.kind {
 			case .Package:
 				if declaration, found := file_member(checker, selector, symbol); found {
@@ -306,9 +304,7 @@ selector_type :: proc(checker: ^Checker, selector: Node_Id) -> Type {
 				} else if _, has_member := find_member(tree, named, name); !has_member {
 					diagnostic := type_error(checker, selector, "enum `%s` has no member `%s`", type_name(tree, named), name)
 					diagnostic.label = "no such member"
-					names := make([dynamic]string, checker.temporary)
-					for member in type_members(tree, named) do append(&names, atom_text(tree, tree.nodes[member].atom))
-					if similar, found := closest_name(name, names[:]); found do diagnostic.help = note(checker, "a similar member exists: `%s`", similar)
+					suggest_similar(checker, diagnostic, "member", name, member_names(checker, named))
 				}
 				tree.types[base] = named
 				return named
@@ -323,9 +319,7 @@ selector_type :: proc(checker: ^Checker, selector: Node_Id) -> Type {
 		if field, found := find_member(tree, struct_type, name); found do return tree.types[field]
 		diagnostic := type_error(checker, selector, "`%s` has no field `%s`", type_name(tree, struct_type), name)
 		diagnostic.label = "no such field"
-		names := make([dynamic]string, checker.temporary)
-		for field in type_members(tree, struct_type) do append(&names, atom_text(tree, tree.nodes[field].atom))
-		if similar, found := closest_name(name, names[:]); found do diagnostic.help = note(checker, "a similar field exists: `%s`", similar)
+		suggest_similar(checker, diagnostic, "field", name, member_names(checker, struct_type))
 	} else if base_type != TYPE_INVALID {
 		if tree.nodes[base].kind == .Identifier do report(checker, .Not_A_Package, base, callee_name(tree, base))
 		else do type_error(checker, selector, "%s has no fields", phrase(checker, base_type))
@@ -373,6 +367,14 @@ index_type :: proc(checker: ^Checker, expression: Node_Id, allow_soa: bool) -> T
 		type_error(checker, expression, "%s can't be indexed", phrase(checker, collection))
 	}
 	return TYPE_INVALID
+}
+
+// the names of a struct's fields or an enum's members
+member_names :: proc(checker: ^Checker, type: Type) -> []string {
+	members := type_members(checker.tree, type)
+	names := make([]string, len(members), checker.temporary)
+	for member, index in members do names[index] = atom_text(checker.tree, checker.tree.nodes[member].atom)
+	return names
 }
 
 // `array[low:high]`: a slice of the array, which must be a variable because the slice points into it
@@ -474,7 +476,7 @@ check_call :: proc(checker: ^Checker, call: Node_Id) -> Type {
 	callee_node := tree.nodes[callee]
 	if callee_node.kind == .Identifier {
 		name := atom_text(tree, callee_node.atom)
-		symbol, found := lookup(checker, name)
+		symbol, found := lookup(checker, callee_node.atom)
 		switch {
 		case found && symbol.kind == .Procedure:
 			return check_procedure_call(checker, call, symbol.node)
@@ -494,7 +496,7 @@ check_call :: proc(checker: ^Checker, call: Node_Id) -> Type {
 		}
 	} else if callee_node.kind == .Selector {
 		if base := tree.nodes[callee_node.slots[0]]; base.kind == .Identifier {
-			if symbol, found := lookup(checker, atom_text(tree, base.atom)); found && symbol.kind == .Package {
+			if symbol, found := lookup(checker, base.atom); found && symbol.kind == .Package {
 				if declaration, is_file_member := file_member(checker, callee, symbol); is_file_member && declaration.kind == .Procedure {
 					tree.calls[callee] = {.Member, declaration.node}
 					return check_procedure_call(checker, call, declaration.node)
@@ -527,9 +529,7 @@ check_arguments :: proc(checker: ^Checker, call: Node_Id, name: string, paramete
 	for argument, index in arguments {
 		have := check_value(checker, argument, parameters[index])
 		if !assignable(checker, parameters[index], argument, have) {
-			mismatch := type_error(checker, argument, "mismatched types")
-			mismatch.label = mismatch_label(checker, parameters[index], have)
-			mismatch.help = note(checker, "argument %d of `%s` is %s", index + 1, name, phrase(checker, parameters[index]))
+			mismatch(checker, argument, parameters[index], have, "argument %d of `%s` is %s", index + 1, name, phrase(checker, parameters[index]))
 		}
 	}
 }
@@ -553,9 +553,7 @@ check_variadic_arguments :: proc(checker: ^Checker, call: Node_Id, name: string,
 		want := index < fixed ? parameters[index] : type_element(tree, parameters[fixed])
 		have := check_value(checker, argument, want)
 		if !assignable(checker, want, argument, have) {
-			mismatch := type_error(checker, argument, "mismatched types")
-			mismatch.label = mismatch_label(checker, want, have)
-			mismatch.help = note(checker, "argument %d of `%s` is %s", index + 1, name, phrase(checker, want))
+			mismatch(checker, argument, want, have, "argument %d of `%s` is %s", index + 1, name, phrase(checker, want))
 		}
 	}
 }
@@ -619,8 +617,10 @@ check_package_call :: proc(checker: ^Checker, call: Node_Id, package_symbol: Sym
 file_member :: proc(checker: ^Checker, selector: Node_Id, package_symbol: Symbol) -> (declaration: Symbol, found: bool) {
 	tree := checker.tree
 	if find_package(atom_text(tree, tree.nodes[package_symbol.node].atom)) != nil do return {}, false
-	prefixed := strings.concatenate({package_symbol.name, "_", atom_text(tree, tree.nodes[selector].atom)}, checker.temporary)
-	declaration, found = lookup(checker, prefixed)
+	prefixed := strings.concatenate({atom_text(tree, package_symbol.name), "_", atom_text(tree, tree.nodes[selector].atom)}, checker.temporary)
+	// a name that was never written has no atom, and so no declaration
+	atom := tree.atoms.lookup[prefixed] or_return
+	declaration, found = lookup(checker, atom)
 	return declaration, found && (declaration.kind == .Procedure || declaration.kind == .Constant)
 }
 
@@ -631,11 +631,11 @@ package_member :: proc(checker: ^Checker, selector: Node_Id, package_symbol: Sym
 	if known == nil do return nil, true // already reported at the import
 	member_name := atom_text(tree, tree.nodes[selector].atom)
 	for &candidate in known.members do if candidate.name == member_name do return &candidate, true
-	diagnostic := report(checker, .Unknown_Member, selector, package_symbol.name, member_name)
+	diagnostic := report(checker, .Unknown_Member, selector, atom_text(tree, package_symbol.name), member_name)
 	diagnostic.label = "not found in this package"
-	names := make([dynamic]string, checker.temporary)
-	for candidate in known.members do append(&names, candidate.name)
-	if similar, found := closest_name(member_name, names[:]); found do diagnostic.help = note(checker, "a similar member exists: `%s`", similar)
+	names := make([]string, len(known.members), checker.temporary)
+	for candidate, index in known.members do names[index] = candidate.name
+	suggest_similar(checker, diagnostic, "member", member_name, names)
 	return nil, false
 }
 
@@ -665,7 +665,7 @@ check_allocator :: proc(checker: ^Checker, argument: Node_Id) {
 check_dynamic_pointer :: proc(checker: ^Checker, argument: Node_Id, name: string) -> Type {
 	tree := checker.tree
 	type := check_value(checker, argument)
-	array := type_kind(tree, underlying(tree, type)) == .Pointer ? underlying(tree, type_element(tree, underlying(tree, type))) : TYPE_INVALID
+	array := pointee(tree, type)
 	if type_kind(tree, array) != .Dynamic_Array {
 		if type != TYPE_INVALID do type_error(checker, argument, "`%s` takes a pointer to a dynamic array, like `&numbers`", name)
 		return TYPE_INVALID
@@ -701,41 +701,53 @@ check_builtin :: proc(checker: ^Checker, call: Node_Id, name: string) -> Type {
 		check_allocator(checker, first)
 		return TYPE_NONE
 	case "append", "pop", "clear", "reserve", "resize", "inject_at", "ordered_remove", "unordered_remove":
-		if name == "clear" {
-			// a map is emptied too
-			pointer := check_value(checker, first)
-			if underlying_kind(tree, pointer) == .Pointer && type_kind(tree, underlying(tree, type_element(tree, underlying(tree, pointer)))) == .Map do return TYPE_NONE
-		}
-		array := check_dynamic_pointer(checker, first, name)
-		element := type_element(tree, array)
-		// `reserve(&a, n)`, `ordered_remove(&a, i)`: a count or an index, an integer
-		if name != "append" && name != "pop" && name != "clear" {
-			if have := check_value(checker, arguments[1], TYPE_I32); !is_integer(underlying_kind(tree, have)) && have != TYPE_INVALID {
-				type_error(checker, arguments[1], "`%s` takes an integer here, not %s", name, phrase(checker, have))
-			}
-		}
-		// the values `append` adds, or the one `inject_at` puts at an index
-		values := name == "append" ? arguments[1:] : name == "inject_at" ? arguments[2:] : nil
-		for value in values {
-			have := check_value(checker, value, element)
-			if !assignable(checker, element, value, have) {
-				type_error(checker, value, "this dynamic array holds `%s`, not %s", type_text(tree, element), phrase(checker, have))
-			}
-		}
-		return name == "pop" ? element : TYPE_NONE
-	}
-	if name == "cast" {
+		return check_array_builtin(checker, name, arguments)
+	case "cast":
 		// `cast(^i32, p)`: the conversion `T(x)` for a type that is not a name
 		target := resolve_type_argument(checker, first)
 		have := check_value(checker, arguments[1])
 		if !conversion_allowed(tree, have, target) do type_error(checker, arguments[1], "can't convert %s to %s", phrase(checker, have), phrase(checker, target))
 		return target
-	}
-	if name == "expect" {
+	case "expect":
 		expect_bool(checker, first, "what `expect` checks")
 		if len(arguments) == 2 && tree.nodes[arguments[1]].kind != .StringLiteral do type_error(checker, arguments[1], "the message of `expect` is a string")
 		return TYPE_NONE
 	}
+	return check_inspecting_builtin(checker, name, arguments)
+}
+
+// `append`, `pop`, `clear`, `reserve`, `resize`, `inject_at`, `ordered_remove`, `unordered_remove`: the first argument is
+// a pointer to a dynamic array
+check_array_builtin :: proc(checker: ^Checker, name: string, arguments: []Node_Id) -> Type {
+	tree := checker.tree
+	first := arguments[0]
+	if name == "clear" {
+		// a map is emptied too
+		if type_kind(tree, pointee(tree, check_value(checker, first))) == .Map do return TYPE_NONE
+	}
+	array := check_dynamic_pointer(checker, first, name)
+	element := type_element(tree, array)
+	// `reserve(&a, n)`, `ordered_remove(&a, i)`: a count or an index, an integer
+	if name != "append" && name != "pop" && name != "clear" {
+		if have := check_value(checker, arguments[1], TYPE_I32); !is_integer(underlying_kind(tree, have)) && have != TYPE_INVALID {
+			type_error(checker, arguments[1], "`%s` takes an integer here, not %s", name, phrase(checker, have))
+		}
+	}
+	// the values `append` adds, or the one `inject_at` puts at an index
+	values := name == "append" ? arguments[1:] : name == "inject_at" ? arguments[2:] : nil
+	for value in values {
+		have := check_value(checker, value, element)
+		if !assignable(checker, element, value, have) {
+			type_error(checker, value, "this dynamic array holds `%s`, not %s", type_text(tree, element), phrase(checker, have))
+		}
+	}
+	return name == "pop" ? element : TYPE_NONE
+}
+
+// `len`, `cap`, `free`, `delete`, `delete_key`, `incl`, `excl`, `expect_equal`: the first argument's type says what is allowed
+check_inspecting_builtin :: proc(checker: ^Checker, name: string, arguments: []Node_Id) -> Type {
+	tree := checker.tree
+	first := arguments[0]
 	type := check_value(checker, first)
 	kind := underlying_kind(tree, type)
 	switch name {
@@ -767,7 +779,7 @@ check_builtin :: proc(checker: ^Checker, call: Node_Id, name: string) -> Type {
 			else do check_allocator(checker, arguments[1])
 		}
 	case "delete_key":
-		map_type := kind == .Pointer ? underlying(tree, type_element(tree, underlying(tree, type))) : TYPE_INVALID
+		map_type := pointee(tree, type)
 		if type_kind(tree, map_type) != .Map {
 			if type != TYPE_INVALID do type_error(checker, first, "`delete_key` takes a pointer to a map, like `&scores`")
 			check_value(checker, arguments[1])
@@ -778,7 +790,7 @@ check_builtin :: proc(checker: ^Checker, call: Node_Id, name: string) -> Type {
 			type_error(checker, arguments[1], "this map is keyed by %s, not %s", phrase(checker, key), phrase(checker, have))
 		}
 	case "incl", "excl":
-		set := kind == .Pointer ? underlying(tree, type_element(tree, underlying(tree, type))) : TYPE_INVALID
+		set := pointee(tree, type)
 		if type_kind(tree, set) != .Bit_Set {
 			if type != TYPE_INVALID do type_error(checker, first, "`%s` takes a pointer to a bit_set, like `&flags`", name)
 			check_value(checker, arguments[1])
@@ -891,23 +903,24 @@ check_procedure_literal :: proc(checker: ^Checker, literal: Node_Id) -> Type {
 	}
 	result := node.slots[2] != 0 ? resolve_type(checker, Node_Id(node.slots[2])) : TYPE_NONE
 
-	outer_symbols := checker.symbols
+	outer_hidden_start, outer_hidden_end := checker.hidden_start, checker.hidden_end
 	outer_procedure, outer_result, outer_loops, outer_breakables := checker.procedure, checker.result, checker.loops, checker.breakables
 	outer_allowed := checker.or_return_allowed
-	checker.symbols = make([dynamic]Symbol, 0, 64, checker.temporary)
-	append(&checker.symbols, ..outer_symbols[:min(checker.file_symbols, len(outer_symbols))])
+	// it sees only the file's own names, not the locals of the procedure it is written in
 	scope_start := len(checker.symbols)
+	checker.hidden_start, checker.hidden_end = min(checker.file_symbols, scope_start), scope_start
 	checker.procedure, checker.result = literal, result
 	checker.loops, checker.breakables = 0, 0
 	for parameter, index in parameters {
-		declare(checker, scope_start, atom_text(tree, tree.nodes[parameter].atom), .Variable, parameter, types[index])
+		declare(checker, scope_start, tree.nodes[parameter].atom, .Variable, parameter, types[index])
 	}
 	body := Node_Id(node.slots[1])
 	check_block(checker, body)
 	if result != TYPE_NONE && result != TYPE_INVALID && !block_returns(tree, body) {
 		type_error(checker, Node_Id(node.slots[2]), "this procedure must return %s on every path", phrase(checker, result))
 	}
-	checker.symbols = outer_symbols
+	pop_scope(checker, scope_start)
+	checker.hidden_start, checker.hidden_end = outer_hidden_start, outer_hidden_end
 	checker.procedure, checker.result, checker.loops, checker.breakables = outer_procedure, outer_result, outer_loops, outer_breakables
 	checker.or_return_allowed = outer_allowed
 	return procedure_type(tree, types, result)
@@ -950,19 +963,16 @@ char_value :: proc(text: string) -> (value: i32, ok: bool) {
 	}
 	if len(text) < 2 do return 0, false
 	switch text[1] {
-	case 'n': return 10, len(text) == 2
-	case 'r': return 13, len(text) == 2
-	case 't': return 9, len(text) == 2
-	case 'a': return 7, len(text) == 2
-	case 'b': return 8, len(text) == 2
-	case 'f': return 12, len(text) == 2
-	case 'v': return 11, len(text) == 2
-	case 'e': return 27, len(text) == 2
-	case '0': return 0, len(text) == 2
-	case '\\', '\'', '"': return i32(text[1]), len(text) == 2
 	case 'x', 'u', 'U':
-		number, parsed := strconv.parse_i64_of_base(text[2:], 16)
-		return i32(number), parsed && len(text) > 2
+	number, parsed := strconv.parse_i64_of_base(text[2:], 16)
+	return i32(number), parsed && len(text) > 2
+	case '\\', '\'', '"':
+	return i32(text[1]), len(text) == 2
 	}
+	// a backslash and a letter that names a control character
+	if at := strings.index_byte(ESCAPE_LETTERS, text[1]); at >= 0 do return ESCAPE_VALUES[at], len(text) == 2
 	return 0, false
-}
+	}
+
+	ESCAPE_LETTERS :: "nrtabfve0"
+	ESCAPE_VALUES  := [len(ESCAPE_LETTERS)]i32{10, 13, 9, 7, 8, 12, 11, 27, 0}

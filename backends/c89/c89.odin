@@ -64,6 +64,17 @@ Generator :: struct {
 	literal_names:        map[lang.Node_Id]string, // the array behind each slice literal
 	kept:                 [dynamic]Kept, // static names a program may never use: `-Werror` would reject them
 	hoisted:              [dynamic]string, // declarations the procedure being written needs at its top: slice literals' storage
+	// worked out once and kept, "" for not yet: a name or a type is asked for again at every use. Indexed by atom and by type
+	c_names:              [dynamic]string,
+	mangled_names:        [dynamic]string,
+	c_types:              [dynamic]string,
+}
+
+// `text` kept at `index` of a cache that grows as needed
+remember :: proc(cache: ^[dynamic]string, index: int, text: string) -> string {
+	if index >= len(cache) do resize(cache, index + 64)
+	cache[index] = text
+	return text
 }
 
 Kept :: struct {
@@ -90,36 +101,69 @@ generate :: proc(tree: ^lang.Tree, root: lang.Node_Id, diagnostics: ^[dynamic]la
 		hoisted            = make([dynamic]string, scratch.allocator),
 		kept               = make([dynamic]Kept, scratch.allocator),
 		literal_names      = make(map[lang.Node_Id]string, scratch.allocator),
+		c_names            = make([dynamic]string, scratch.allocator),
+		mangled_names      = make([dynamic]string, scratch.allocator),
+		c_types            = make([dynamic]string, scratch.allocator),
 		bounds_checks      = true,
 		testing            = testing,
 	}
 	generator := &storage
-	tests := make([dynamic]lang.Node_Id, scratch.allocator)
-	kept_declarations := make([dynamic]lang.Node_Id, scratch.allocator)
+	tests := select_declarations(generator, root)
+	find_literals(generator)
+	find_foreign_names(generator, root)
+	write_types(generator)
+	procedures := find_procedures(generator)
+	write_prototypes(generator, procedures[:])
+	write_file_variables(generator)
+	write_procedures(generator, procedures[:])
+	if testing do write_test_runner(generator, tests[:])
+	write_keep_function(generator)
+	return assemble(generator, root, allocator)
+}
+
+// The declarations that go in the output, and the `#test` procedures among all. A program leaves its tests out; the
+// tests' program leaves out the program's own `main`
+select_declarations :: proc(generator: ^Generator, root: lang.Node_Id) -> (tests: [dynamic]lang.Node_Id) {
+	tree := generator.tree
+	tests = make([dynamic]lang.Node_Id, generator.temporary)
 	for item in lang.list_items(tree, tree.nodes[root].slots[0]) {
 		if lang.has_directive(tree, item, "test") do append(&tests, lang.unwrap(tree, item))
 	}
+	kept := make([dynamic]lang.Node_Id, generator.temporary)
 	for declaration in generator.declarations {
 		is_test := slice.contains(tests[:], declaration)
-		// a program leaves its tests out; the tests' program leaves out the program's own `main`
-		if (is_test && !testing) || (testing && !is_test && is_main(generator, declaration)) do continue
-		append(&kept_declarations, declaration)
+		if (is_test && !generator.testing) || (generator.testing && !is_test && is_main(generator, declaration)) do continue
+		append(&kept, declaration)
 	}
-	generator.declarations = kept_declarations[:]
-	generator.literals = make([dynamic]lang.Node_Id, scratch.allocator)
+	generator.declarations = kept[:]
+	return
+}
+
+// every procedure literal of the program is a static function of its own
+find_literals :: proc(generator: ^Generator) {
+	tree := generator.tree
+	generator.literals = make([dynamic]lang.Node_Id, generator.temporary)
 	for index in 1 ..< len(tree.nodes) {
 		// a literal in a generic procedure that was never instantiated has no type: only its copies are written
 		if tree.nodes[index].kind == .ProcedureLiteral && tree.types[index] != lang.TYPE_INVALID do append(&generator.literals, lang.Node_Id(index))
 	}
-	generator.foreign_names = make(map[lang.Atom]string, scratch.allocator)
+}
+
+// what `#foreign` declarations are called in C
+find_foreign_names :: proc(generator: ^Generator, root: lang.Node_Id) {
+	tree := generator.tree
+	generator.foreign_names = make(map[lang.Atom]string, generator.temporary)
 	for item in lang.list_items(tree, tree.nodes[root].slots[0]) {
 		arguments := lang.directive_arguments(tree, item, "foreign")
 		if len(arguments) == 0 do continue
 		atom := tree.nodes[lang.unwrap(tree, item)].atom
 		generator.foreign_names[atom] = lang.atom_text(tree, tree.nodes[arguments[len(arguments) - 1]].atom) if len(arguments) == 2 else lang.atom_text(tree, atom)
 	}
+}
 
-	// Types first. Structs and unions can be named before they are defined, so pointers to them work in any order
+// Types first. Structs and unions can be named before they are defined, so pointers to them work in any order
+write_types :: proc(generator: ^Generator) {
+	tree := generator.tree
 	for declaration in generator.declarations {
 		node := tree.nodes[declaration]
 		#partial switch node.kind {
@@ -135,16 +179,22 @@ generate :: proc(tree: ^lang.Tree, root: lang.Node_Id, diagnostics: ^[dynamic]la
 		case .StructDeclaration, .UnionDeclaration: define_type(generator, tree.types[declaration])
 		}
 	}
+}
 
-	// Procedures: the ones declared, and the instances of the generic ones
+// the procedures declared, and the instances of the generic ones
+find_procedures :: proc(generator: ^Generator) -> [dynamic]lang.Node_Id {
+	tree := generator.tree
 	procedures := make([dynamic]lang.Node_Id, generator.temporary)
 	for declaration in generator.declarations {
 		node := tree.nodes[declaration]
 		if node.kind == .FunctionDeclaration && !lang.is_generic(tree, declaration) && .Foreign not_in node.flags do append(&procedures, declaration)
 	}
 	for instance in tree.instances do append(&procedures, instance.declaration)
+	return procedures
+}
 
-	// C89 wants everything declared before use: prototypes, then variables, then bodies
+// C89 wants everything declared before use: prototypes, then variables, then bodies
+write_prototypes :: proc(generator: ^Generator, procedures: []lang.Node_Id) {
 	wrote_prototype := false
 	for procedure in procedures {
 		if is_main(generator, procedure) do continue
@@ -159,9 +209,12 @@ generate :: proc(tree: ^lang.Tree, root: lang.Node_Id, diagnostics: ^[dynamic]la
 		append(&generator.kept, Kept{literal_name(generator, literal), 2})
 		wrote_prototype = true
 	}
+}
+
+write_file_variables :: proc(generator: ^Generator) {
 	wrote_variable := false
 	for declaration in generator.declarations {
-		node := tree.nodes[declaration]
+		node := generator.tree.nodes[declaration]
 		#partial switch node.kind {
 		case .VariableDeclaration, .TypedVariable, .ConstantDeclaration:
 			if .Foreign in node.flags do continue // the header has it
@@ -171,6 +224,10 @@ generate :: proc(tree: ^lang.Tree, root: lang.Node_Id, diagnostics: ^[dynamic]la
 			unsupported(generator, declaration, "this line didn't parse, fix it before compiling")
 		}
 	}
+}
+
+write_procedures :: proc(generator: ^Generator, procedures: []lang.Node_Id) {
+	tree := generator.tree
 	for procedure in procedures {
 		generator.in_main = is_main(generator, procedure)
 		generator.result_type = tree.types[procedure]
@@ -181,18 +238,19 @@ generate :: proc(tree: ^lang.Tree, root: lang.Node_Id, diagnostics: ^[dynamic]la
 		generator.result_type = lang.type_element(tree, tree.types[literal])
 		write_procedure(generator, literal, literal_signature(generator, literal))
 	}
+}
 
+// a static name nothing uses (or that only itself calls) is an error under -Werror: this mentions each one
+write_keep_function :: proc(generator: ^Generator) {
+	if len(generator.kept) == 0 do return
+	write(generator, "\n/* every procedure and variable, so a program may leave some unused */\nvoid funC_keep(void)\n{{\n")
+	for kept in generator.kept do write(generator, "    (void)%s;\n", kept.name)
+	write(generator, "}}\n")
+}
 
-	if testing do write_test_runner(generator, tests[:])
-
-	// a static name nothing uses (or that only itself calls) is an error under -Werror: this mentions each one
-	if len(generator.kept) > 0 {
-		write(generator, "\n/* every procedure and variable, so a program may leave some unused */\nvoid funC_keep(void)\n{{\n")
-		for kept in generator.kept do write(generator, "    (void)%s;\n", kept.name)
-		write(generator, "}}\n")
-	}
-
-	// headers last: only now is it known what's used
+// The pieces in the order C needs them. Headers last: only now is it known what's used
+assemble :: proc(generator: ^Generator, root: lang.Node_Id, allocator: runtime.Allocator) -> string {
+	tree := generator.tree
 	result := strings.builder_make(allocator)
 	fmt.sbprintf(&result, "/* generated by funC from package %s */\n#include <stdio.h>\n", lang.atom_text(tree, tree.nodes[root].atom))
 	// the headers of what the program takes from C libraries, once each
@@ -228,6 +286,17 @@ temporary :: proc(generator: ^Generator, format: string, args: ..any) -> string 
 	return fmt.aprintf(format, ..args, allocator = generator.temporary)
 }
 
+// `{` and the lines after it one level deeper, until the matching close_scope
+open_scope :: proc(generator: ^Generator) {
+	line(generator, "{{")
+	generator.indentation += 1
+}
+
+close_scope :: proc(generator: ^Generator) {
+	generator.indentation -= 1
+	line(generator, "}}")
+}
+
 unsupported :: proc(generator: ^Generator, node: lang.Node_Id, detail: string) {
 	nodes := generator.tree.nodes
 	append(generator.diagnostics, lang.Diagnostic{code = .Unsupported, start = nodes[node].start, end = nodes[node].end, detail = detail})
@@ -238,11 +307,15 @@ is_main :: proc(generator: ^Generator, declaration: lang.Node_Id) -> bool {
 	return node.kind == .FunctionDeclaration && lang.atom_text(generator.tree, node.atom) == "main"
 }
 
+// the name C gives it: the header's for a foreign name, with a `_` after it when it is a C keyword
 c_name :: proc(generator: ^Generator, atom: lang.Atom) -> string {
+	if int(atom) < len(generator.c_names) && generator.c_names[atom] != "" do return generator.c_names[atom]
 	name := lang.atom_text(generator.tree, atom)
-	if c_name_of, is_foreign := generator.foreign_names[atom]; is_foreign do return c_name_of
-	for reserved in C_RESERVED do if name == reserved do return strings.concatenate({name, "_"}, generator.temporary)
-	return name
+	if c_name_of, is_foreign := generator.foreign_names[atom]; is_foreign do return remember(&generator.c_names, int(atom), c_name_of)
+	for reserved in C_RESERVED do if name == reserved {
+		return remember(&generator.c_names, int(atom), strings.concatenate({name, "_"}, generator.temporary))
+	}
+	return remember(&generator.c_names, int(atom), name)
 }
 
 // an instance of a generic procedure is `name__0`, `name__1`: told apart by where it is in tree.instances
@@ -255,16 +328,19 @@ procedure_name :: proc(generator: ^Generator, declaration: lang.Node_Id) -> stri
 // `static long fib(long n)`
 signature :: proc(generator: ^Generator, procedure: lang.Node_Id) -> string {
 	tree := generator.tree
-	node := tree.nodes[procedure]
-	parameters := lang.list_items(tree, node.slots[0])
+	return temporary(generator, "static %s%s(%s)", c_type(generator, tree.types[procedure]), procedure_name(generator, procedure), parameter_list(generator, procedure))
+}
+
+// `long n, const char *text`, or `void` when there are none; for a procedure or a procedure literal
+parameter_list :: proc(generator: ^Generator, procedure: lang.Node_Id) -> string {
+	tree := generator.tree
+	parameters := lang.list_items(tree, tree.nodes[procedure].slots[0])
+	if len(parameters) == 0 do return "void"
 	builder := strings.builder_make(generator.temporary)
-	fmt.sbprintf(&builder, "static %s%s(", c_type(generator, tree.types[procedure]), procedure_name(generator, procedure))
-	if len(parameters) == 0 do strings.write_string(&builder, "void")
 	for parameter, index in parameters {
 		if index > 0 do strings.write_string(&builder, ", ")
 		fmt.sbprintf(&builder, "%s%s", c_type(generator, tree.types[parameter]), c_name(generator, tree.nodes[parameter].atom))
 	}
-	strings.write_byte(&builder, ')')
 	return strings.to_string(builder)
 }
 
@@ -423,14 +499,5 @@ literal_name :: proc(generator: ^Generator, literal: lang.Node_Id) -> string {
 
 literal_signature :: proc(generator: ^Generator, literal: lang.Node_Id) -> string {
 	tree := generator.tree
-	parameters := lang.list_items(tree, tree.nodes[literal].slots[0])
-	builder := strings.builder_make(generator.temporary)
-	fmt.sbprintf(&builder, "static %s%s(", c_type(generator, lang.type_element(tree, tree.types[literal])), literal_name(generator, literal))
-	if len(parameters) == 0 do strings.write_string(&builder, "void")
-	for parameter, index in parameters {
-		if index > 0 do strings.write_string(&builder, ", ")
-		fmt.sbprintf(&builder, "%s%s", c_type(generator, tree.types[parameter]), c_name(generator, tree.nodes[parameter].atom))
-	}
-	strings.write_byte(&builder, ')')
-	return strings.to_string(builder)
+	return temporary(generator, "static %s%s(%s)", c_type(generator, lang.type_element(tree, tree.types[literal])), literal_name(generator, literal), parameter_list(generator, literal))
 }

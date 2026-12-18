@@ -255,6 +255,17 @@ test_reserved_word_is_not_a_name :: proc(t: ^testing.T) {
 	testing.expect(t, len(diagnostics) > 0)
 }
 
+// found by fuzzing (FUZZ_SEED=7, python #219): `= animal` was read as an assignment with no targets, and printed back
+// with a space in front that no syntax could read
+@(test)
+test_assignment_without_a_target_is_a_mistake :: proc(t: ^testing.T) {
+	tree: Tree
+	tree_init(&tree)
+	defer tree_destroy(&tree)
+	_, diagnostics := parse(&tree, syntax("python"), "package(\"main\")\n\ndef f():\n    = animal\n")
+	testing.expect(t, len(diagnostics) > 0)
+}
+
 @(test)
 test_clear_and_reparse :: proc(t: ^testing.T) {
 	tree: Tree

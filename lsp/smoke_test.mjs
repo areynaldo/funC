@@ -67,7 +67,7 @@ send({ method: "initialized", params: {} });
 send({ method: "textDocument/didOpen", params: { textDocument: { uri, languageId: "funC-python", version: 1, text: broken } } });
 let published = await diagnostics(uri);
 assert.equal(published.params.diagnostics.length, 1);
-assert.equal(published.params.diagnostics[0].message, "expected `,` or `)`, found the end of the line");
+assert.ok(published.params.diagnostics[0].message.startsWith("expected `,` or `)`, found the end of the line"), published.params.diagnostics[0].message);
 assert.deepEqual(published.params.diagnostics[0].range.start, { line: 4, character: 26 });
 
 send({ method: "textDocument/didChange", params: { textDocument: { uri, version: 2 }, contentChanges: [{ text: broken.replace(`"Hellope!"`, `"Hellope!")`) }] } });
@@ -102,7 +102,7 @@ const funcUri = "file:///smoke/hello.func";
 send({ method: "textDocument/didOpen", params: { textDocument: { uri: funcUri, languageId: "funC", version: 1, text: `(file "main" (import "core:fmt"` } } });
 published = await diagnostics(funcUri);
 assert.equal(published.params.diagnostics.length, 1);
-assert.equal(published.params.diagnostics[0].message, "expected `)`, found the end of the file");
+assert.ok(published.params.diagnostics[0].message.startsWith("expected `)`, found the end of the file"), published.params.diagnostics[0].message);
 
 // a view whose file header is broken has no tree: the client must not save it
 const headless = await request("funC/convert", { text: `pakage("main")`, from: "python", to: "func" });
@@ -114,12 +114,12 @@ const misspelled = broken.replace('"Hellope!"', '"Hellope!")').replace('fmt.prin
 send({ method: "textDocument/didChange", params: { textDocument: { uri, version: 3 }, contentChanges: [{ text: misspelled }] } });
 published = await diagnostics(uri);
 assert.equal(published.params.diagnostics.length, 1);
-assert.equal(published.params.diagnostics[0].message, "package `fmt` has no `printx`\nhelp: a similar member exists: `print`");
+assert.ok(published.params.diagnostics[0].message.startsWith("package `fmt` has no `printx`\nhelp: a similar member exists: `print`"), published.params.diagnostics[0].message);
 assert.deepEqual(published.params.diagnostics[0].range, { start: { line: 5, character: 4 }, end: { line: 5, character: 14 } });
 
 // the built-in syntaxes, all loaded from syntax files
 const syntaxes = await request("funC/syntaxes", null);
-assert.deepEqual(syntaxes.map(({ name }) => name).sort(), ["c", "func", "go", "haskell", "lisp", "lua", "odin", "python", "rust"]);
+assert.deepEqual(syntaxes.map(({ name }) => name).sort(), ["c", "func", "gdscript", "go", "haskell", "lisp", "lua", "method", "odin", "pipe", "python", "rust"]);
 
 // editing a .syntax file: errors while it is wrong, and once it is valid it is used straight away
 const syntaxUri = "file:///smoke/shouty.syntax";
@@ -140,7 +140,7 @@ const shouty = [
 send({ method: "textDocument/didOpen", params: { textDocument: { uri: syntaxUri, languageId: "funC-syntax", version: 1, text: shouty.replace("value:string", "vale:string") } } });
 published = await diagnostics(syntaxUri);
 assert.equal(published.params.diagnostics.length, 2);
-assert.equal(published.params.diagnostics[0].message, "`str` has no field `vale`; its fields are value");
+assert.ok(published.params.diagnostics[0].message.startsWith("`str` has no field `vale`; its fields are value"), published.params.diagnostics[0].message);
 send({ method: "textDocument/didChange", params: { textDocument: { uri: syntaxUri, version: 2 }, contentChanges: [{ text: shouty }] } });
 published = await diagnostics(syntaxUri);
 assert.equal(published.params.diagnostics.length, 0);

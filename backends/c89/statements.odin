@@ -14,8 +14,7 @@ block :: proc(generator: ^Generator, block_node: lang.Node_Id) {
 
 // `{ ... }` around statements; `prologue` lines come first, like a loop variable
 braces :: proc(generator: ^Generator, statements: []lang.Node_Id, prologue: ..string) {
-	line(generator, "{{")
-	generator.indentation += 1
+	open_scope(generator)
 	for text in prologue do line(generator, "%s", text)
 	mark := len(generator.defers)
 	opened := 0
@@ -23,12 +22,10 @@ braces :: proc(generator: ^Generator, statements: []lang.Node_Id, prologue: ..st
 	emit_defers(generator, mark)
 	resize(&generator.defers, mark)
 	for _ in 0 ..< opened {
-		generator.indentation -= 1
-		line(generator, "}}")
+		close_scope(generator)
 	}
 	if generator.in_main && generator.indentation == 1 do line(generator, "return 0;")
-	generator.indentation -= 1
-	line(generator, "}}")
+	close_scope(generator)
 }
 
 // the deferred statements from `mark` on, the latest first
@@ -118,8 +115,7 @@ local_variable :: proc(generator: ^Generator, declaration: lang.Node_Id) {
 	node := tree.nodes[declaration]
 	type := tree.types[declaration]
 	name := c_name(generator, node.atom)
-	line(generator, "{{")
-	generator.indentation += 1
+	open_scope(generator)
 	if initial := declared_value(generator, declaration); initial != 0 {
 		text := value(generator, initial, true)
 		if mentions(text, name) {
@@ -152,13 +148,11 @@ return_statement :: proc(generator: ^Generator, result: lang.Node_Id) {
 		line(generator, finish)
 	case result != 0:
 		// the value is worked out before the deferred statements run
-		line(generator, "{{")
-		generator.indentation += 1
+		open_scope(generator)
 		line(generator, "%sfunC_result = %s;", c_type(generator, generator.result_type), value(generator, result, true))
 		emit_defers(generator, 0)
 		line(generator, "return funC_result;")
-		generator.indentation -= 1
-		line(generator, "}}")
+		close_scope(generator)
 	case:
 		emit_defers(generator, 0)
 		line(generator, finish)
@@ -178,27 +172,20 @@ range_loop :: proc(generator: ^Generator, loop: lang.Node_Id) {
 	node := generator.tree.nodes[loop]
 	type := c_type(generator, generator.tree.types[loop])
 	name := c_name(generator, node.atom)
-	line(generator, "{{")
-	generator.indentation += 1
+	open_scope(generator)
 	line(generator, "%sfunC_end = %s;", type, value(generator, lang.Node_Id(node.slots[1]), true))
 	line(generator, "%s%s;", type, name)
 	line(generator, "for (%s = %s; %s %s funC_end; %s++)", name, value(generator, lang.Node_Id(node.slots[0]), true), name, node.kind == .ForRange ? "<" : "<=", name)
 	loop_body(generator, lang.Node_Id(node.slots[2]))
-	generator.indentation -= 1
-	line(generator, "}}")
+	close_scope(generator)
 }
 
-// `for x in array`: x is a copy of each element. An array that's a variable is read in place, not copied
-each_loop :: proc(generator: ^Generator, loop: lang.Node_Id) {
+// Opens the C loop over an array, slice, dynamic array or string: the collection is in `funC_items`, the position in
+// `funC_index`. Gives the C text of the element at that position. An array that's a variable is read in place, not copied
+items_loop :: proc(generator: ^Generator, collection: lang.Node_Id) -> (element: string) {
 	tree := generator.tree
-	node := tree.nodes[loop]
-	collection, body := lang.Node_Id(node.slots[0]), lang.Node_Id(node.slots[1])
 	collection_type := lang.underlying(tree, tree.types[collection])
 	entry := tree.type_entries[collection_type]
-	name := c_name(generator, node.atom)
-	line(generator, "{{")
-	generator.indentation += 1
-	declaration, use: string
 	if entry.kind == .Array {
 		#partial switch tree.nodes[collection].kind {
 		case .Identifier, .Selector, .Index, .Dereference:
@@ -209,17 +196,24 @@ each_loop :: proc(generator: ^Generator, loop: lang.Node_Id) {
 		}
 		line(generator, "long funC_index;")
 		line(generator, "for (funC_index = 0; funC_index < %dL; funC_index++)", entry.count)
-		use = "funC_items->data[funC_index]"
-	} else {
-		line(generator, "%sfunC_items = %s;", c_type(generator, collection_type), value(generator, collection, true))
-		line(generator, "long funC_index;")
-		line(generator, "for (funC_index = 0; funC_index < funC_items.length; funC_index++)")
-		use = entry.kind == .String ? "(unsigned char)funC_items.data[funC_index]" : "funC_items.data[funC_index]"
+		return "funC_items->data[funC_index]"
 	}
-	declaration = temporary(generator, "%s%s = %s;", c_type(generator, tree.types[loop]), name, use)
-	loop_body(generator, body, declaration, temporary(generator, "(void)%s;", name))
-	generator.indentation -= 1
-	line(generator, "}}")
+	line(generator, "%sfunC_items = %s;", c_type(generator, collection_type), value(generator, collection, true))
+	line(generator, "long funC_index;")
+	line(generator, "for (funC_index = 0; funC_index < funC_items.length; funC_index++)")
+	return entry.kind == .String ? "(unsigned char)funC_items.data[funC_index]" : "funC_items.data[funC_index]"
+}
+
+// `for x in array`: x is a copy of each element
+each_loop :: proc(generator: ^Generator, loop: lang.Node_Id) {
+	tree := generator.tree
+	node := tree.nodes[loop]
+	name := c_name(generator, node.atom)
+	open_scope(generator)
+	element := items_loop(generator, lang.Node_Id(node.slots[0]))
+	declaration := temporary(generator, "%s%s = %s;", c_type(generator, tree.types[loop]), name, element)
+	loop_body(generator, lang.Node_Id(node.slots[1]), declaration, temporary(generator, "(void)%s;", name))
+	close_scope(generator)
 }
 
 // `case 1, 2:` becomes a label for each; every case ends with a `break`: funC cases don't fall through
@@ -227,8 +221,7 @@ switch_statement :: proc(generator: ^Generator, statement_node: lang.Node_Id) {
 	tree := generator.tree
 	node := tree.nodes[statement_node]
 	line(generator, "switch (%s)", value(generator, lang.Node_Id(node.slots[0]), true))
-	line(generator, "{{")
-	generator.indentation += 1
+	open_scope(generator)
 	saved_break := generator.break_mark
 	generator.break_mark = len(generator.defers)
 	for case_node in lang.list_items(tree, node.slots[1]) {
@@ -242,8 +235,7 @@ switch_statement :: proc(generator: ^Generator, statement_node: lang.Node_Id) {
 		line(generator, "break;")
 	}
 	generator.break_mark = saved_break
-	generator.indentation -= 1
-	line(generator, "}}")
+	close_scope(generator)
 }
 
 // `switch shape in value`: on the union's tag, and the name is bound to what the case holds
@@ -253,12 +245,10 @@ type_switch_statement :: proc(generator: ^Generator, statement_node: lang.Node_I
 	subject := lang.Node_Id(node.slots[0])
 	union_type := tree.types[subject]
 	name := c_name(generator, node.atom)
-	line(generator, "{{")
-	generator.indentation += 1
+	open_scope(generator)
 	line(generator, "%sfunC_subject = %s;", c_type(generator, union_type), value(generator, subject, true))
 	line(generator, "switch (funC_subject.tag)")
-	line(generator, "{{")
-	generator.indentation += 1
+	open_scope(generator)
 	saved_break := generator.break_mark
 	generator.break_mark = len(generator.defers)
 	for case_node in lang.list_items(tree, node.slots[1]) {
@@ -276,10 +266,8 @@ type_switch_statement :: proc(generator: ^Generator, statement_node: lang.Node_I
 		line(generator, "break;")
 	}
 	generator.break_mark = saved_break
-	generator.indentation -= 1
-	line(generator, "}}")
-	generator.indentation -= 1
-	line(generator, "}}")
+	close_scope(generator)
+	close_scope(generator)
 }
 
 // a call whose value isn't used. `fmt.print` and `fmt.println` write each argument by its type
@@ -325,13 +313,10 @@ print_value :: proc(generator: ^Generator, argument: lang.Node_Id) -> string {
 
 // whether `name` stands as a word in generated `text` (a field of the same name counts: the value is then worked out first, which is harmless)
 mentions :: proc(text, name: string) -> bool {
-	is_word :: proc(character: u8) -> bool {
-		return character == '_' || (character >= '0' && character <= '9') || (character | 32 >= 'a' && character | 32 <= 'z')
-	}
 	for start := 0; start + len(name) <= len(text); start += 1 {
 		if text[start:start + len(name)] != name do continue
-		if start > 0 && is_word(text[start - 1]) do continue
-		if start + len(name) < len(text) && is_word(text[start + len(name)]) do continue
+		if start > 0 && lang.is_word(text[start - 1]) do continue
+		if start + len(name) < len(text) && lang.is_word(text[start + len(name)]) do continue
 		return true
 	}
 	return false
@@ -342,16 +327,14 @@ multi_variable :: proc(generator: ^Generator, statement: lang.Node_Id) -> (scope
 	tree := generator.tree
 	node := tree.nodes[statement]
 	source := lang.Node_Id(node.slots[1])
-	line(generator, "{{")
-	generator.indentation += 1
+	open_scope(generator)
 	line(generator, "%sfunC_results = %s;", c_type(generator, tree.types[source]), value(generator, source, true))
 	scopes = 1
 	for name, index in lang.list_items(tree, node.slots[0]) {
 		text := lang.atom_text(tree, tree.nodes[name].atom)
 		if text == "_" do continue
 		scopes += 1
-		line(generator, "{{")
-		generator.indentation += 1
+		open_scope(generator)
 		line(generator, "%s%s = funC_results.f%d;", c_type(generator, tree.types[name]), c_name(generator, tree.nodes[name].atom), index)
 		line(generator, "(void)%s;", c_name(generator, tree.nodes[name].atom))
 	}
@@ -363,15 +346,13 @@ multi_assignment :: proc(generator: ^Generator, statement: lang.Node_Id) {
 	tree := generator.tree
 	node := tree.nodes[statement]
 	source := lang.Node_Id(node.slots[1])
-	line(generator, "{{")
-	generator.indentation += 1
+	open_scope(generator)
 	line(generator, "%sfunC_results = %s;", c_type(generator, tree.types[source]), value(generator, source, true))
 	for target, index in lang.list_items(tree, node.slots[0]) {
 		if tree.nodes[target].kind == .Identifier && lang.atom_text(tree, tree.nodes[target].atom) == "_" do continue
 		line(generator, "%s = funC_results.f%d;", value(generator, target, true), index)
 	}
-	generator.indentation -= 1
-	line(generator, "}}")
+	close_scope(generator)
 }
 
 // the `or_return` that is the whole right side of a statement, or 0
@@ -391,8 +372,7 @@ or_return_statement :: proc(generator: ^Generator, statement_node, or_node: lang
 	tree := generator.tree
 	operand := lang.Node_Id(tree.nodes[or_node].slots[0])
 	operand_type := tree.types[operand]
-	line(generator, "{{")
-	generator.indentation += 1
+	open_scope(generator)
 	line(generator, "%sfunC_operand = %s;", c_type(generator, operand_type), value(generator, operand, true))
 	last := "funC_operand"
 	if lang.type_kind(tree, operand_type) == .Tuple do last = temporary(generator, "funC_operand.f%d", len(lang.procedure_parameters(tree, operand_type)) - 1)
@@ -414,11 +394,9 @@ or_return_statement :: proc(generator: ^Generator, statement_node, or_node: lang
 			line(generator, "return funC_result;")
 		} else do line(generator, "return %s;", last)
 	}
-	generator.indentation -= 1
-	line(generator, "}}")
+	close_scope(generator)
 	if tree.nodes[statement_node].kind == .ExpressionStatement {
-		generator.indentation -= 1
-		line(generator, "}}")
+		close_scope(generator)
 		return
 	}
 	count := 0
@@ -427,8 +405,7 @@ or_return_statement :: proc(generator: ^Generator, statement_node, or_node: lang
 	generator.or_return_open = 0
 	#partial switch tree.nodes[statement_node].kind {
 	case .Assignment, .MultiAssignment:
-		generator.indentation -= 1
-		line(generator, "}}")
+		close_scope(generator)
 	case:
 		opened^ += 1 + count // the names it declares live to the end of the block, and so does this scope
 	}
@@ -450,42 +427,23 @@ pair_loop :: proc(generator: ^Generator, loop: lang.Node_Id) {
 	collection_type := lang.underlying(tree, tree.types[collection])
 	entry := tree.type_entries[collection_type]
 	first_name, second_name := c_name(generator, tree.nodes[names[0]].atom), c_name(generator, tree.nodes[names[1]].atom)
-	line(generator, "{{")
-	generator.indentation += 1
+	open_scope(generator)
+	// the declarations come first (C89)
 	prologue := make([dynamic]string, generator.temporary)
-	skip_empty := ""
 	if entry.kind == .Map {
 		line(generator, "%sfunC_items = %s;", c_type(generator, collection_type), value(generator, collection, true))
 		line(generator, "long funC_index;")
 		line(generator, "for (funC_index = 0; funC_index < funC_items.capacity; funC_index++)")
-		// the declarations come first (C89); a slot that holds nothing is skipped right after
 		append(&prologue, temporary(generator, "%s%s = funC_items.keys[funC_index];", c_type(generator, lang.Type(entry.count)), first_name))
 		append(&prologue, temporary(generator, "%s%s = funC_items.values[funC_index];", c_type(generator, entry.element), second_name))
-		skip_empty = "if (funC_items.state[funC_index] != 1) continue;"
 	} else {
-		if entry.kind == .Array {
-			#partial switch tree.nodes[collection].kind {
-			case .Identifier, .Selector, .Index, .Dereference:
-				line(generator, "%s*funC_items = &%s;", c_type(generator, collection_type), value(generator, collection))
-			case:
-				line(generator, "%sfunC_copy = %s;", c_type(generator, collection_type), value(generator, collection, true))
-				line(generator, "%s*funC_items = &funC_copy;", c_type(generator, collection_type))
-			}
-			line(generator, "long funC_index;")
-			line(generator, "for (funC_index = 0; funC_index < %dL; funC_index++)", entry.count)
-			append(&prologue, temporary(generator, "%s%s = funC_items->data[funC_index];", c_type(generator, tree.types[names[0]]), first_name))
-		} else {
-			line(generator, "%sfunC_items = %s;", c_type(generator, collection_type), value(generator, collection, true))
-			line(generator, "long funC_index;")
-			line(generator, "for (funC_index = 0; funC_index < funC_items.length; funC_index++)")
-			use := entry.kind == .String ? "(unsigned char)funC_items.data[funC_index]" : "funC_items.data[funC_index]"
-			append(&prologue, temporary(generator, "%s%s = %s;", c_type(generator, tree.types[names[0]]), first_name, use))
-		}
+		element := items_loop(generator, collection)
+		append(&prologue, temporary(generator, "%s%s = %s;", c_type(generator, tree.types[names[0]]), first_name, element))
 		append(&prologue, temporary(generator, "%s%s = (%s)funC_index;", c_type(generator, lang.TYPE_I32), second_name, c_type_name(generator, lang.TYPE_I32)))
 	}
 	append(&prologue, temporary(generator, "(void)%s;", first_name), temporary(generator, "(void)%s;", second_name))
-	if skip_empty != "" do append(&prologue, skip_empty)
+	// a map slot that holds nothing is skipped right after
+	if entry.kind == .Map do append(&prologue, "if (funC_items.state[funC_index] != 1) continue;")
 	loop_body(generator, body, ..prologue[:])
-	generator.indentation -= 1
-	line(generator, "}}")
+	close_scope(generator)
 }

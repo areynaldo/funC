@@ -33,6 +33,11 @@ C_PRIMITIVES := #partial [lang.Type_Kind]string {
 
 // "long ", "Point *", "const char **": ends so that a name can follow
 c_type :: proc(generator: ^Generator, type: lang.Type) -> string {
+	if int(type) < len(generator.c_types) && generator.c_types[type] != "" do return generator.c_types[type]
+	return remember(&generator.c_types, int(type), c_type_uncached(generator, type))
+}
+
+c_type_uncached :: proc(generator: ^Generator, type: lang.Type) -> string {
 	entry := generator.tree.type_entries[type]
 	#partial switch entry.kind {
 	case .Allocator, .String, .I64, .U64, .I32, .U32:
@@ -67,6 +72,11 @@ c_type_name :: proc(generator: ^Generator, type: lang.Type) -> string {
 
 // a name that is the same for the same type and different for different ones: `Array_4_int`, `Slice_Point`
 mangled_name :: proc(generator: ^Generator, type: lang.Type) -> string {
+	if int(type) < len(generator.mangled_names) && generator.mangled_names[type] != "" do return generator.mangled_names[type]
+	return remember(&generator.mangled_names, int(type), mangled_name_uncached(generator, type))
+}
+
+mangled_name_uncached :: proc(generator: ^Generator, type: lang.Type) -> string {
 	tree := generator.tree
 	entry := tree.type_entries[type]
 	#partial switch entry.kind {

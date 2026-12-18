@@ -159,7 +159,6 @@ underlying_kind :: proc(tree: ^Tree, type: Type) -> Type_Kind {
 is_integer :: proc(kind: Type_Kind) -> bool {return kind >= .I8 && kind <= .U64}
 is_float :: proc(kind: Type_Kind) -> bool {return kind == .F32 || kind == .F64}
 is_numeric :: proc(kind: Type_Kind) -> bool {return is_integer(kind) || is_float(kind)}
-is_unsigned :: proc(kind: Type_Kind) -> bool {return kind >= .U8 && kind <= .U64}
 
 // the declarations behind a struct, union, enum: its fields, variants or members
 type_members :: proc(tree: ^Tree, type: Type) -> []Node_Id {
@@ -238,7 +237,6 @@ type_phrase :: proc(tree: ^Tree, type: Type, allocator := context.temp_allocator
 	return strings.concatenate({"`", type_text(tree, type, allocator), "`"}, allocator)
 }
 
-// a generic procedure has parameter types with a `$T` in them
 // which field of a struct an element of its literal sets: by name for `x = 1`, else by position.
 // -1 when there is no such field
 literal_field :: proc(tree: ^Tree, fields: []Node_Id, element: Node_Id, position: int) -> int {
@@ -253,6 +251,7 @@ literal_element_value :: proc(tree: ^Tree, element: Node_Id) -> Node_Id {
 	return tree.nodes[element].kind == .FieldInit ? Node_Id(tree.nodes[element].slots[0]) : element
 }
 
+// a generic procedure has parameter types with a `$T` in them
 is_generic :: proc(tree: ^Tree, procedure: Node_Id) -> bool {
 	for parameter in list_items(tree, tree.nodes[procedure].slots[0]) {
 		if has_polymorphic_type(tree, Node_Id(tree.nodes[parameter].slots[0])) do return true

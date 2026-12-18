@@ -76,7 +76,9 @@ check_directive :: proc(checker: ^Checker, node: Node_Id) {
 		name := atom_text(tree, tree.nodes[directive].atom)
 		info := find_directive(name)
 		if info == nil {
-			report(checker, .Unknown_Directive, directive, name)
+			// not one of ours: kept as data when a plugin registered its name, an error otherwise
+			if key, is_key := find_annotation_key(name); is_key do check_annotation_directive(checker, directive, key)
+			else do report(checker, .Unknown_Directive, directive, name)
 			continue
 		}
 		arguments := list_items(tree, tree.nodes[directive].slots[0])

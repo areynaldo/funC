@@ -18,7 +18,7 @@ The core stays small and fixed. Everything that grows the language goes through 
 Planned directives, each one row:
 
 - `#assert` (done), `#deprecated("why")`, `#link_name("c_name")`, `#export`, `#inline`, `#test`.
-- Anything a plugin wants to store: until annotation tables exist (TODO step 3), an unknown directive is an error; afterwards it is kept as data and a pass may claim it.
+- Anything a plugin wants to store: an unknown directive is an error, unless a plugin registered its name as an annotation key (`register_annotation_key`, `lang/annotations.odin`). Then it is kept as data, on the declaration it is in front of, and a pass may claim it.
 
 ## Multiple results and `or_return` (done)
 

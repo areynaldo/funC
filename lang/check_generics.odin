@@ -74,16 +74,15 @@ instantiate :: proc(checker: ^Checker, generic: Node_Id, names: [MAX_TYPE_PARAME
 	grow_columns(tree)
 	append(&tree.instances, Instance{declaration, generic, bound})
 
-	outer_symbols := checker.symbols
+	outer_hidden_start, outer_hidden_end := checker.hidden_start, checker.hidden_end
 	outer_procedure, outer_result, outer_loops, outer_breakables := checker.procedure, checker.result, checker.loops, checker.breakables
-	checker.symbols = make([dynamic]Symbol, 0, 64, checker.temporary)
-	append(&checker.symbols, ..outer_symbols[:checker.file_symbols])
-	for index in 0 ..< count {
-		append(&checker.symbols, Symbol{atom_text(tree, names[index]), .Type_Name, 0, bound[index]})
-	}
+	scope_start := len(checker.symbols)
+	checker.hidden_start, checker.hidden_end = min(checker.file_symbols, scope_start), scope_start
+	for index in 0 ..< count do push_symbol(checker, {name = names[index], kind = .Type_Name, type = bound[index]})
 	check_signature(checker, declaration)
 	check_procedure(checker, declaration)
-	checker.symbols = outer_symbols
+	pop_scope(checker, scope_start)
+	checker.hidden_start, checker.hidden_end = outer_hidden_start, outer_hidden_end
 	checker.procedure, checker.result, checker.loops, checker.breakables = outer_procedure, outer_result, outer_loops, outer_breakables
 	return declaration
 }

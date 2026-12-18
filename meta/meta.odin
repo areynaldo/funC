@@ -260,11 +260,3 @@ parse_output :: proc(tree: ^lang.Tree, meta: lang.Node_Id, output: string, gener
 		append(generated, lang.add_node(tree, tag))
 	}
 }
-
-// forget what metaprograms printed (they are kept for the life of the process)
-clear_cache :: proc() {
-	sync.guard(&cache_lock)
-	for _, output in cache do delete(output, runtime.heap_allocator())
-	delete(cache)
-	cache = nil
-}

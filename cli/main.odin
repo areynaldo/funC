@@ -116,130 +116,44 @@ find_view :: proc(name: string) -> ^lang.Syntax {
 	return syntax
 }
 
+USAGE_ERROR :: 2
+
+usage_error :: proc() -> int {
+	fmt.eprint(USAGE)
+	return USAGE_ERROR
+}
+
+exit_code :: proc(ok: bool) -> int {
+	return ok ? 0 : 1
+}
+
 main :: proc() {
+	// the flags that go before any command, then the command and what it takes
 	arguments := make([dynamic]string)
 	for index := 1; index < len(os.args); index += 1 {
 		if os.args[index] == "--meta" {
 			force_meta = true
-			continue
-		}
-		if os.args[index] == "--syntaxes" && index + 1 < len(os.args) {
+		} else if os.args[index] == "--syntaxes" && index + 1 < len(os.args) {
 			lang.load_syntax_directory(os.args[index + 1], report_syntax_file)
 			index += 1
-			continue
+		} else {
+			append(&arguments, os.args[index])
 		}
-		append(&arguments, os.args[index])
 	}
-	if len(arguments) == 0 {
-		fmt.eprint(USAGE)
-		os.exit(2)
-	}
+	if len(arguments) == 0 do os.exit(usage_error())
 
 	tree: lang.Tree
 	lang.tree_init(&tree)
 	switch arguments[0] {
-	case "check":
-		if len(arguments) != 2 do break
-		_, _, _, ok := load_program(arguments[1], &tree)
-		os.exit(ok ? 0 : 1)
-
-	case "print":
-		if len(arguments) != 3 do break
-		root, _, _, ok := load_program(arguments[1], &tree)
-		syntax := find_view(arguments[2])
-		if root == 0 do os.exit(1)
-		fmt.println(lang.print_tree(&tree, syntax, root))
-		os.exit(ok ? 0 : 1)
-
-	case "expand":
-		if len(arguments) != 2 && len(arguments) != 3 do break
-		_, program, _, ok := load_program(arguments[1], &tree)
-		syntax := find_view(len(arguments) == 3 ? arguments[2] : "odin")
-		if program == 0 do os.exit(1)
-		fmt.println(lang.print_tree(&tree, syntax, program))
-		os.exit(ok ? 0 : 1)
-
-	case "c89":
-		if len(arguments) != 2 && len(arguments) != 3 do break
-		_, program, source, ok := load_program(arguments[1], &tree)
-		if !ok do os.exit(1)
-		diagnostics: [dynamic]lang.Diagnostic
-		output := c89.generate(&tree, program, &diagnostics)
-		if len(diagnostics) > 0 {
-			print_diagnostics(arguments[1], source, diagnostics[:], lang.find_syntax_for_path(arguments[1]))
-			os.exit(1)
-		}
-		if len(arguments) == 2 {
-			fmt.print(output)
-		} else if err := os.write_entire_file_from_string(arguments[2], output); err != nil {
-			fmt.eprintf("funC: cannot write %s: %v\n", arguments[2], err)
-			os.exit(1)
-		}
-		os.exit(0)
-
-	case "build", "run", "test":
-		if len(arguments) < 2 do break
-		if arguments[0] == "test" && len(arguments) != 2 do break
-		output := ""
-		rest := arguments[2:]
-		if arguments[0] == "build" && len(arguments) == 4 && arguments[2] == "-o" do output, rest = arguments[3], nil
-		else if arguments[0] == "build" && len(arguments) != 2 do break
-		_, program, source, ok := load_program(arguments[1], &tree)
-		if !ok do os.exit(1)
-		diagnostics: [dynamic]lang.Diagnostic
-		c_source := c89.generate(&tree, program, &diagnostics, testing = arguments[0] == "test")
-		if len(diagnostics) > 0 {
-			print_diagnostics(arguments[1], source, diagnostics[:], lang.find_syntax_for_path(arguments[1]))
-			os.exit(1)
-		}
-		extension := ODIN_OS == .Windows ? ".exe" : ""
-		if output == "" {
-			name := strings.concatenate({filepath.stem(arguments[1]), extension})
-			if arguments[0] != "build" do output = filepath.join({os.temp_dir(context.allocator) or_else ".", name}) or_else name
-			else do output = name
-		}
-		built, messages := build.compile(&tree, program, c_source, &project, output)
-		if messages != "" do fmt.eprintln(messages)
-		if !built do os.exit(1)
-		if arguments[0] == "build" {
-			fmt.printfln("built %s", output)
-			os.exit(0)
-		}
-		code, started := build.run(output, rest)
-		if !started {
-			fmt.eprintf("funC: cannot run %s\n", output)
-			os.exit(1)
-		}
-		os.exit(code)
-
-	case "highlight":
-		if len(arguments) != 2 && len(arguments) != 3 do break
-		root, _, source, _ := load_program(arguments[1], &tree)
-		text, view := source, &tree
-		if len(arguments) == 3 {
-			syntax := find_view(arguments[2])
-			if root == 0 do os.exit(1)
-			// tokens come from parsing the printed text, as an editor showing the view would
-			text = lang.print_tree(&tree, syntax, root)
-			view = new(lang.Tree)
-			lang.tree_init(view)
-			lang.parse(view, syntax, text)
-		}
-		output := struct {
-			text:   string,
-			tokens: []Highlight_Token,
-		}{text, highlight_tokens(view)}
-		data, err := json.marshal(output)
-		if err != nil {
-			fmt.eprintln("funC: cannot encode:", err)
-			os.exit(1)
-		}
-		fmt.println(string(data))
-		os.exit(0)
-
+	case "check":                 os.exit(check_command(arguments[:], &tree))
+	case "print":                 os.exit(print_command(arguments[:], &tree))
+	case "expand":                os.exit(expand_command(arguments[:], &tree))
+	case "c89":                   os.exit(c89_command(arguments[:], &tree))
+	case "build", "run", "test":  os.exit(build_command(arguments[:], &tree))
+	case "highlight":             os.exit(highlight_command(arguments[:], &tree))
 	case "profile":
-		if len(arguments) != 2 do break
-		os.exit(profile_command(arguments[1]) ? 0 : 1)
+		if len(arguments) != 2 do os.exit(usage_error())
+		os.exit(exit_code(profile_command(arguments[1])))
 	case "version", "--version":
 		fmt.printfln("funC %s (format %d)", lang.VERSION, lang.FORMAT)
 		os.exit(0)
@@ -248,6 +162,117 @@ main :: proc() {
 		for syntax in lang.enabled_syntaxes(&project) do fmt.printf("%-10s %-8s %s\n", syntax.name, syntax.extension, syntax.title)
 		os.exit(0)
 	}
-	fmt.eprint(USAGE)
-	os.exit(2)
+	os.exit(usage_error())
+}
+
+check_command :: proc(arguments: []string, tree: ^lang.Tree) -> int {
+	if len(arguments) != 2 do return usage_error()
+	_, _, _, ok := load_program(arguments[1], tree)
+	return exit_code(ok)
+}
+
+// the program as written, in another view
+print_command :: proc(arguments: []string, tree: ^lang.Tree) -> int {
+	if len(arguments) != 3 do return usage_error()
+	root, _, _, ok := load_program(arguments[1], tree)
+	syntax := find_view(arguments[2])
+	if root == 0 do return 1
+	fmt.println(lang.print_tree(tree, syntax, root))
+	return exit_code(ok)
+}
+
+// the program with what its metaprograms printed, in a view (odin when none is named)
+expand_command :: proc(arguments: []string, tree: ^lang.Tree) -> int {
+	if len(arguments) != 2 && len(arguments) != 3 do return usage_error()
+	_, program, _, ok := load_program(arguments[1], tree)
+	syntax := find_view(len(arguments) == 3 ? arguments[2] : "odin")
+	if program == 0 do return 1
+	fmt.println(lang.print_tree(tree, syntax, program))
+	return exit_code(ok)
+}
+
+// the C of a checked program; false (and the diagnostics of what C89 can't do printed) when it can't be written
+generate_c :: proc(tree: ^lang.Tree, program: lang.Node_Id, path, source: string, testing := false) -> (c_source: string, ok: bool) {
+	diagnostics: [dynamic]lang.Diagnostic
+	c_source = c89.generate(tree, program, &diagnostics, testing = testing)
+	if len(diagnostics) == 0 do return c_source, true
+	print_diagnostics(path, source, diagnostics[:], lang.find_syntax_for_path(path))
+	return "", false
+}
+
+c89_command :: proc(arguments: []string, tree: ^lang.Tree) -> int {
+	if len(arguments) != 2 && len(arguments) != 3 do return usage_error()
+	_, program, source, loaded := load_program(arguments[1], tree)
+	if !loaded do return 1
+	c_source, generated := generate_c(tree, program, arguments[1], source)
+	if !generated do return 1
+	if len(arguments) == 2 {
+		fmt.print(c_source)
+		return 0
+	}
+	if err := os.write_entire_file_from_string(arguments[2], c_source); err != nil {
+		fmt.eprintf("funC: cannot write %s: %v\n", arguments[2], err)
+		return 1
+	}
+	return 0
+}
+
+// `build` makes the program, `run` makes it in the temp folder and runs it, `test` does the same with the #test procedures
+build_command :: proc(arguments: []string, tree: ^lang.Tree) -> int {
+	command := arguments[0]
+	if len(arguments) < 2 do return usage_error()
+	if command == "test" && len(arguments) != 2 do return usage_error()
+	output := ""
+	rest := arguments[2:]
+	if command == "build" && len(arguments) == 4 && arguments[2] == "-o" do output, rest = arguments[3], nil
+	else if command == "build" && len(arguments) != 2 do return usage_error()
+	_, program, source, loaded := load_program(arguments[1], tree)
+	if !loaded do return 1
+	c_source, generated := generate_c(tree, program, arguments[1], source, testing = command == "test")
+	if !generated do return 1
+	if output == "" {
+		name := strings.concatenate({filepath.stem(arguments[1]), ODIN_OS == .Windows ? ".exe" : ""})
+		output = name
+		if command != "build" do output = filepath.join({os.temp_dir(context.allocator) or_else ".", name}) or_else name
+	}
+	built, messages := build.compile(tree, program, c_source, &project, output)
+	if messages != "" do fmt.eprintln(messages)
+	if !built do return 1
+	if command == "build" {
+		fmt.printfln("built %s", output)
+		return 0
+	}
+	code, started := build.run(output, rest)
+	if !started {
+		fmt.eprintf("funC: cannot run %s\n", output)
+		return 1
+	}
+	return code
+}
+
+// the text and its tokens as JSON, for an editor. With a view, the tokens are those of the program printed in it
+highlight_command :: proc(arguments: []string, tree: ^lang.Tree) -> int {
+	if len(arguments) != 2 && len(arguments) != 3 do return usage_error()
+	root, _, source, _ := load_program(arguments[1], tree)
+	text, view := source, tree
+	if len(arguments) == 3 {
+		syntax := find_view(arguments[2])
+		if root == 0 do return 1
+		// tokens come from parsing the printed text, as an editor showing the view would
+		text = lang.print_tree(tree, syntax, root)
+		view = new(lang.Tree)
+		lang.tree_init(view)
+		lang.parse(view, syntax, text)
+	}
+	output := struct {
+		text:   string,
+		tokens: []Highlight_Token,
+	}{text, highlight_tokens(view)}
+	data, err := json.marshal(output)
+	if err != nil {
+		fmt.eprintln("funC: cannot encode:", err)
+		return 1
+	}
+	fmt.println(string(data))
+	return 0
 }
