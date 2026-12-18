@@ -96,7 +96,7 @@ compile :: proc(tree: ^lang.Tree, program: lang.Node_Id, c_source: string, proje
 	state, stdout, stderr, err := os.process_exec({command = command}, context.temp_allocator)
 	if err != nil do return false, fmt.tprintf("can't start %s: %v", command[0], err)
 	messages = strings.trim_space(strings.concatenate({string(stderr), string(stdout)}, context.temp_allocator))
-	return state.success, messages
+	return state.success && state.exit_code == 0, messages
 }
 
 // run a program with this process's own input and output; its exit code

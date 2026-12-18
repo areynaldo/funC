@@ -95,3 +95,32 @@ main :: proc() {
 	testing.expect(t, strings.contains(output, "open((&handle), 0)"), output)
 	testing.expect(t, !strings.contains(output, "void **"), output)
 }
+
+@(test)
+test_tests_are_left_out_unless_asked_for :: proc(t: ^testing.T) {
+	source := `package main
+double :: proc(n: int) -> int {
+    return n * 2
+}
+
+#test doubles :: proc() {
+    expect(double(2) == 4)
+    expect_equal(double(3), 6)
+}
+
+main :: proc() {
+}
+`
+	tree: lang.Tree
+	lang.tree_init(&tree)
+	defer lang.tree_destroy(&tree)
+	root, diagnostics := lang.parse(&tree, lang.find_syntax("odin"), strings.clone(source, lang.tree_allocator(&tree)))
+	lang.check(&tree, root, &diagnostics)
+	testing.expect_value(t, len(diagnostics), 0)
+	program := generate(&tree, root, &diagnostics, context.temp_allocator)
+	testing.expect(t, !strings.contains(program, "doubles"), program)
+	tests := generate(&tree, root, &diagnostics, context.temp_allocator, testing = true)
+	testing.expect(t, strings.contains(tests, "doubles()"), tests)
+	testing.expect(t, strings.contains(tests, "double(3) == 6"), tests)
+	testing.expect_value(t, len(diagnostics), 0)
+}

@@ -143,6 +143,7 @@ Tree :: struct {
 	nodes: #soa[dynamic]Node,
 	extra: [dynamic]u32, // lists: count followed by that many Node_Ids
 	comments: [dynamic]Comment, // index 0 = no comment
+	source: string, // the text of the last parse, for messages that quote it (a failed `expect`); only valid while the caller keeps it
 	atoms: Atoms,
 	// per node, filled by check: what each expression evaluates to, ...
 	types: [dynamic]Type,
@@ -1815,6 +1816,7 @@ parse :: proc(tree: ^Tree, syntax: ^Syntax, source: string) -> (Node_Id, [dynami
 		diagnostics   = make([dynamic]Diagnostic, tree_allocator(tree)),
 	}
 	tree.stats = {}
+	tree.source = source
 	before := save(&parser)
 	// growing an array in an arena copies it, so make room for the whole parse up front:
 	// roughly one node per 4 bytes of source, one list entry per 8

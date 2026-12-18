@@ -650,9 +650,21 @@ check_builtin :: proc(checker: ^Checker, call: Node_Id, name: string) -> Type {
 		}
 		return name == "pop" ? element : TYPE_NONE
 	}
+	if name == "expect" {
+		expect_bool(checker, first, "what `expect` checks")
+		if len(arguments) == 2 && tree.nodes[arguments[1]].kind != .StringLiteral do type_error(checker, arguments[1], "the message of `expect` is a string")
+		return TYPE_NONE
+	}
 	type := check_value(checker, first)
 	kind := underlying_kind(tree, type)
 	switch name {
+	case "expect_equal":
+		other := check_value(checker, arguments[1], type)
+		if !is_numeric(kind) && kind != .Bool && kind != .Enum && kind != .Invalid {
+			type_error(checker, first, "`expect_equal` compares numbers, bools and enums, not %s: use `expect(a == b)`", phrase(checker, type))
+		} else if other != type && other != TYPE_INVALID && type != TYPE_INVALID {
+			type_error(checker, arguments[1], "`expect_equal` needs two values of the same type, got %s and %s", phrase(checker, type), phrase(checker, other))
+		}
 	case "len":
 		#partial switch kind {
 		case .Array, .Soa_Array, .Slice, .Dynamic_Array, .String, .Invalid:

@@ -23,6 +23,7 @@ commands:
   c89 <file> [<output.c>]       compile to C89 (stdout without an output file)
   build <file> [-o <program>]   compile to an executable with a C compiler (zig, gcc, clang or tcc)
   run <file> [<arguments>]      build and run
+  test <file>                   build and run the #test procedures; the exit code is the number that failed
   expand <file> [<syntax>]      the program with what its #meta procedures print added (default syntax: odin)
   profile <file>                where the time goes (build with -define:PROFILE=true to see inside the parser)
   syntaxes                      list the available syntaxes
@@ -176,8 +177,9 @@ main :: proc() {
 		}
 		os.exit(0)
 
-	case "build", "run":
+	case "build", "run", "test":
 		if len(arguments) < 2 do break
+		if arguments[0] == "test" && len(arguments) != 2 do break
 		output := ""
 		rest := arguments[2:]
 		if arguments[0] == "build" && len(arguments) == 4 && arguments[2] == "-o" do output, rest = arguments[3], nil
@@ -185,7 +187,7 @@ main :: proc() {
 		_, program, source, ok := load_program(arguments[1], &tree)
 		if !ok do os.exit(1)
 		diagnostics: [dynamic]lang.Diagnostic
-		c_source := c89.generate(&tree, program, &diagnostics)
+		c_source := c89.generate(&tree, program, &diagnostics, testing = arguments[0] == "test")
 		if len(diagnostics) > 0 {
 			print_diagnostics(arguments[1], source, diagnostics[:], lang.find_syntax_for_path(arguments[1]))
 			os.exit(1)
@@ -193,7 +195,7 @@ main :: proc() {
 		extension := ODIN_OS == .Windows ? ".exe" : ""
 		if output == "" {
 			name := strings.concatenate({filepath.stem(arguments[1]), extension})
-			if arguments[0] == "run" do output = filepath.join({os.temp_dir(context.allocator) or_else ".", name}) or_else name
+			if arguments[0] != "build" do output = filepath.join({os.temp_dir(context.allocator) or_else ".", name}) or_else name
 			else do output = name
 		}
 		built, messages := build.compile(&tree, program, c_source, &project, output)

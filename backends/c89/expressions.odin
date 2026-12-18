@@ -1,6 +1,7 @@
 // Expressions as C. Every operation is parenthesized, so C's precedence never has to agree with ours.
 package c89
 
+import "core:fmt"
 import "core:strconv"
 import "core:strings"
 
@@ -330,10 +331,74 @@ builtin_value :: proc(generator: ^Generator, call: lang.Node_Id) -> string {
 		return temporary(generator, "%s(%s)", arena_function_helper(generator, "funC_arena_reset", "    arena->used = 0;\n"), value(generator, arguments[0], true))
 	case "arena_destroy":
 		return temporary(generator, "%s(%s)", arena_function_helper(generator, "funC_arena_destroy", "    free(arena->base);\n    free(arena);\n"), value(generator, arguments[0], true))
+	case "expect":
+		text := arguments[0]
+		message := len(arguments) == 2 ? lang.atom_text(tree, tree.nodes[arguments[1]].atom) : c_escaped(generator, source_text(generator, text))
+		return temporary(generator, "%s(%s, %dL, \"%s\")", expect_helper(generator), value(generator, arguments[0], true), source_line(generator, call), message)
+	case "expect_equal":
+		type := lang.underlying_kind(tree, tree.types[arguments[0]])
+		shown := lang.is_float(type) ? "double" : "long"
+		helper_name := lang.is_float(type) ? "funC_expect_equal_double" : "funC_expect_equal_long"
+		return temporary(generator, "%s((%s)(%s), (%s)(%s), %dL, \"%s == %s\")", expect_equal_helper(generator, helper_name, shown),
+			shown, value(generator, arguments[0], true), shown, value(generator, arguments[1], true), source_line(generator, call),
+			c_escaped(generator, source_text(generator, arguments[0])), c_escaped(generator, source_text(generator, arguments[1])))
 	case "incl":
 		return temporary(generator, "(*%s |= (1UL << %s))", value(generator, arguments[0]), value(generator, arguments[1]))
 	case "excl":
 		return temporary(generator, "(*%s &= ~(1UL << %s))", value(generator, arguments[0]), value(generator, arguments[1]))
 	}
 	return "0"
+}
+
+// the source text of a node, for a message that quotes it; empty when the tree has no source
+source_text :: proc(generator: ^Generator, node: lang.Node_Id) -> string {
+	tree := generator.tree
+	start, end := int(tree.nodes[node].start), int(tree.nodes[node].end)
+	if end > len(tree.source) || start >= end do return ""
+	return tree.source[start:end]
+}
+
+source_line :: proc(generator: ^Generator, node: lang.Node_Id) -> int {
+	line, _ := lang.line_column(generator.tree.source, generator.tree.nodes[node].start)
+	return line
+}
+
+// text inside a C string: quotes, backslashes and line ends written out
+c_escaped :: proc(generator: ^Generator, text: string) -> string {
+	builder := strings.builder_make(generator.temporary)
+	for character in text {
+		switch character {
+		case '"': strings.write_string(&builder, "\\\"")
+		case '\\': strings.write_string(&builder, "\\\\")
+		case '\n', '\r', '\t': strings.write_byte(&builder, ' ')
+		case: strings.write_rune(&builder, character)
+		}
+	}
+	return strings.to_string(builder)
+}
+
+// `funC_expect(ok, line, "what")`: a failed check is counted and said, and the test goes on
+expect_helper :: proc(generator: ^Generator) -> string {
+	helper(generator, "funC_failures", "static long funC_failures = 0;\n")
+	return helper(generator, "funC_expect", `static void funC_expect(int ok, long line, const char *what)
+{
+    if (!ok) {
+        funC_failures += 1;
+        printf("  line %ld: expected %s\n", line, what);
+    }
+}
+`)
+}
+
+expect_equal_helper :: proc(generator: ^Generator, name, shown: string) -> string {
+	helper(generator, "funC_failures", "static long funC_failures = 0;\n")
+	format := shown == "double" ? "%g" : "%ld"
+	return helper(generator, name, fmt.aprintf(`static void %s(%s left, %s right, long line, const char *what)
+{{
+    if (left != right) {{
+        funC_failures += 1;
+        printf("  line %%ld: %%s, got %s and %s\n", line, what, left, right);
+    }}
+}}
+`, name, shown, shown, format, format, allocator = generator.temporary))
 }

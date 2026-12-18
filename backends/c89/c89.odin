@@ -50,6 +50,7 @@ Generator :: struct {
 	defined_types:         map[lang.Type]bool,
 	defined_helpers:       map[string]bool,
 	in_main:               bool,
+	testing:               bool, // writing the tests' program: `main` is the runner
 	foreign_names:         map[lang.Atom]string, // names that come from C headers, with the name C gives them: never renamed
 	result_type:           lang.Type, // of the procedure being written
 	bounds_checks:         bool, // off inside `#no_bounds_check`
@@ -69,7 +70,8 @@ Kept :: struct {
 }
 
 // the C source goes to `allocator`
-generate :: proc(tree: ^lang.Tree, root: lang.Node_Id, diagnostics: ^[dynamic]lang.Diagnostic, allocator := context.allocator) -> string {
+// `testing` writes the `#test` procedures and a `main` that runs them; otherwise they are left out
+generate :: proc(tree: ^lang.Tree, root: lang.Node_Id, diagnostics: ^[dynamic]lang.Diagnostic, allocator := context.allocator, testing := false) -> string {
 	scratch := lang.scratch_begin()
 	defer lang.scratch_end(scratch)
 	storage := Generator {
@@ -87,8 +89,21 @@ generate :: proc(tree: ^lang.Tree, root: lang.Node_Id, diagnostics: ^[dynamic]la
 		kept               = make([dynamic]Kept, scratch.allocator),
 		literal_names      = make(map[lang.Node_Id]string, scratch.allocator),
 		bounds_checks      = true,
+		testing            = testing,
 	}
 	generator := &storage
+	tests := make([dynamic]lang.Node_Id, scratch.allocator)
+	kept_declarations := make([dynamic]lang.Node_Id, scratch.allocator)
+	for item in lang.list_items(tree, tree.nodes[root].slots[0]) {
+		if lang.has_directive(tree, item, "test") do append(&tests, lang.unwrap(tree, item))
+	}
+	for declaration in generator.declarations {
+		is_test := slice.contains(tests[:], declaration)
+		// a program leaves its tests out; the tests' program leaves out the program's own `main`
+		if (is_test && !testing) || (testing && !is_test && is_main(generator, declaration)) do continue
+		append(&kept_declarations, declaration)
+	}
+	generator.declarations = kept_declarations[:]
 	generator.foreign_names = make(map[lang.Atom]string, scratch.allocator)
 	for item in lang.list_items(tree, tree.nodes[root].slots[0]) {
 		arguments := lang.directive_arguments(tree, item, "foreign")
@@ -165,6 +180,8 @@ generate :: proc(tree: ^lang.Tree, root: lang.Node_Id, diagnostics: ^[dynamic]la
 		for declaration in generator.hoisted do write(generator, "    %s\n", declaration)
 		write(generator, "%s", text[opening:])
 	}
+
+	if testing do write_test_runner(generator, tests[:])
 
 	// a static name nothing uses (or that only itself calls) is an error under -Werror: this mentions each one
 	if len(generator.kept) > 0 {
@@ -356,4 +373,17 @@ constant :: proc(generator: ^Generator, expression: lang.Node_Id, depth: int, ba
 	}
 	unsupported(generator, expression, "a file-scope variable or a `case` must be worked out without calls: literals, operators and constants")
 	return "", false
+}
+
+// `main` of the tests' program: each `#test` in turn, then what failed. The exit code is the number of failed tests
+write_test_runner :: proc(generator: ^Generator, tests: []lang.Node_Id) {
+	tree := generator.tree
+	helper(generator, "funC_failures", "static long funC_failures = 0;\n")
+	write(generator, "\nint main(void)\n{{\n    long failed_tests = 0;\n    long before;\n")
+	for test in tests {
+		name := lang.atom_text(tree, tree.nodes[test].atom)
+		write(generator, "    before = funC_failures;\n    %s();\n", procedure_name(generator, test))
+		write(generator, "    if (funC_failures != before) {{ failed_tests += 1; printf(\"FAIL %s\\n\"); }} else printf(\"ok   %s\\n\");\n", name, name)
+	}
+	write(generator, "    printf(\"%%ld of %%d tests passed\\n\", (long)%d - failed_tests, %d);\n    return failed_tests > 0;\n}}\n", len(tests), len(tests))
 }

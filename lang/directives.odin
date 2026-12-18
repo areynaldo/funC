@@ -19,6 +19,7 @@ DIRECTIVES := [?]Directive_Info {
 	{"generated", DECLARATION, 1, 1, check_generated},
 	{"macro", {.FunctionDeclaration}, 0, 0, check_macro},
 	{"foreign", {.FunctionDeclaration, .StructDeclaration, .ConstantDeclaration, .DistinctDeclaration}, 1, 2, check_foreign},
+	{"test", {.FunctionDeclaration}, 0, 0, check_test},
 	{"link", {}, 1, -1, check_link},
 }
 
@@ -122,6 +123,16 @@ check_meta :: proc(checker: ^Checker, directive: Node_Id) {
 		type_error(checker, directive, "a `#meta` procedure takes no parameters and has no result: it prints declarations")
 	}
 	if atom_text(tree, node.atom) == "main" do type_error(checker, directive, "`main` can't be a `#meta` procedure")
+}
+
+// `#test name :: proc() { expect(x == 1) }`: run by `funC test`, left out of every other build.
+// It takes nothing and gives nothing back; `expect` and `expect_equal` record what fails and go on
+check_test :: proc(checker: ^Checker, directive: Node_Id) {
+	tree := checker.tree
+	node := tree.nodes[unwrap(tree, directive)]
+	if node.slots[0] != 0 && len(list_items(tree, node.slots[0])) > 0 || node.slots[2] != 0 {
+		type_error(checker, directive, "a `#test` procedure takes no parameters and has no result")
+	}
 }
 
 // `#generated("name") declaration`: put in front of what the metaprogram `name` printed, so the
