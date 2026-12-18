@@ -48,6 +48,10 @@ statement :: proc(generator: ^Generator, statement_node: lang.Node_Id, opened: ^
 	case .VariableDeclaration, .TypedVariable:
 		local_variable(generator, statement_node)
 		opened^ += 1
+	case .MultiVariable:
+		opened^ += multi_variable(generator, statement_node)
+	case .MultiAssignment:
+		multi_assignment(generator, statement_node)
 	case .NoBoundsCheck:
 		saved := generator.bounds_checks
 		generator.bounds_checks = false
@@ -315,4 +319,41 @@ mentions :: proc(text, name: string) -> bool {
 		return true
 	}
 	return false
+}
+
+// `a, b := f()`: the results are kept in a variable of their own, and each name is a scope that takes one
+multi_variable :: proc(generator: ^Generator, statement: lang.Node_Id) -> (scopes: int) {
+	tree := generator.tree
+	node := tree.nodes[statement]
+	source := lang.Node_Id(node.slots[1])
+	line(generator, "{{")
+	generator.indentation += 1
+	line(generator, "%sfunC_results = %s;", c_type(generator, tree.types[source]), value(generator, source, true))
+	scopes = 1
+	for name, index in lang.list_items(tree, node.slots[0]) {
+		text := lang.atom_text(tree, tree.nodes[name].atom)
+		if text == "_" do continue
+		scopes += 1
+		line(generator, "{{")
+		generator.indentation += 1
+		line(generator, "%s%s = funC_results.f%d;", c_type(generator, tree.types[name]), c_name(generator, tree.nodes[name].atom), index)
+		line(generator, "(void)%s;", c_name(generator, tree.nodes[name].atom))
+	}
+	return
+}
+
+// `a, b = f()`
+multi_assignment :: proc(generator: ^Generator, statement: lang.Node_Id) {
+	tree := generator.tree
+	node := tree.nodes[statement]
+	source := lang.Node_Id(node.slots[1])
+	line(generator, "{{")
+	generator.indentation += 1
+	line(generator, "%sfunC_results = %s;", c_type(generator, tree.types[source]), value(generator, source, true))
+	for target, index in lang.list_items(tree, node.slots[0]) {
+		if tree.nodes[target].kind == .Identifier && lang.atom_text(tree, tree.nodes[target].atom) == "_" do continue
+		line(generator, "%s = funC_results.f%d;", value(generator, target, true), index)
+	}
+	generator.indentation -= 1
+	line(generator, "}}")
 }

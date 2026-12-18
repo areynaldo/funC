@@ -36,6 +36,7 @@ Node_Kind :: enum u8 {
 	Import,
 	VariableDeclaration, // name := value
 	TypedVariable, // name: type = value
+	MultiVariable, // `a, b := f()`: after the two before it, so a single name is a VariableDeclaration
 	StructDeclaration,
 	UnionDeclaration,
 	EnumDeclaration,
@@ -51,6 +52,7 @@ Node_Kind :: enum u8 {
 	Block,
 	NoBoundsCheck,
 	Assignment,
+	MultiAssignment, // `a, b = f()`
 	AddAssignment,
 	SubtractAssignment,
 	MultiplyAssignment,
@@ -68,6 +70,7 @@ Node_Kind :: enum u8 {
 	Defer,
 	Return,
 	ExpressionStatement,
+	Tuple, // `x, y` after `return`: the values of a procedure with several results. Before every expression: `x` alone is a prefix of it
 	FunctionCall,
 	Selector,
 	Index,
@@ -106,6 +109,7 @@ Node_Kind :: enum u8 {
 	SliceType,
 	PointerType,
 	ProcedureType,
+	TupleType, // `(int, bool)`: the results of a procedure
 	CallerName, // a name from the scope of the macro's caller, written with a backtick: `game. Only a #macro may use one
 	Identifier,
 	StringLiteral,
@@ -274,15 +278,17 @@ EXPRESSION :: BINARY + UNARY + bit_set[Node_Kind] {
 	.FunctionCall, .Selector, .Index, .SliceExpression, .Dereference, .CompositeLiteral,
 	.CallerName, .Identifier, .StringLiteral, .FloatLiteral, .IntegerLiteral,
 }
-TYPE :: bit_set[Node_Kind]{.Type, .PolymorphicType, .ArrayType, .SoaArrayType, .SliceType, .DynamicArrayType, .PointerType, .ProcedureType}
+TYPE :: bit_set[Node_Kind]{.Type, .PolymorphicType, .ArrayType, .SoaArrayType, .SliceType, .DynamicArrayType, .PointerType, .ProcedureType, .TupleType}
+// what `return` takes: a value, or several
+RETURN_VALUE :: EXPRESSION + bit_set[Node_Kind]{.Tuple}
 // the types that start with something no expression starts with, so they can stand where an
 // expression does: `make([]int, 4)`, `case []int:`. A plain `Type` is a name, which reads as an Identifier
 TYPE_ARGUMENT :: bit_set[Node_Kind]{.ArrayType, .SoaArrayType, .SliceType, .DynamicArrayType, .PointerType, .ProcedureType}
 EXPRESSION_OR_TYPE :: EXPRESSION + TYPE_ARGUMENT
 // Unparsed is allowed where whole lines are: syntaxes with an Unparsed rule (like .func) can read it back
 STATEMENT :: bit_set[Node_Kind] {
-	.Unparsed, .Directive, .VariableDeclaration, .TypedVariable, .NoBoundsCheck,
-	.Assignment, .AddAssignment, .SubtractAssignment, .MultiplyAssignment, .DivideAssignment,
+	.Unparsed, .Directive, .VariableDeclaration, .TypedVariable, .MultiVariable, .NoBoundsCheck,
+	.Assignment, .MultiAssignment, .AddAssignment, .SubtractAssignment, .MultiplyAssignment, .DivideAssignment,
 	.ForRange, .ForRangeInclusive, .ForEach, .If, .While, .TypeSwitch, .Switch,
 	.Break, .Continue, .Defer, .Return, .ExpressionStatement,
 }
@@ -291,7 +297,7 @@ DECLARATION :: bit_set[Node_Kind] {
 	.EnumDeclaration, .BitSetDeclaration, .DistinctDeclaration, .FunctionDeclaration, .AliasDeclaration, .ConstantDeclaration,
 }
 // the kinds that are one word or delimited on both sides: they never need the group around them
-PRIMARY :: bit_set[Node_Kind]{.CompositeLiteral, .CallerName, .Identifier, .StringLiteral, .FloatLiteral, .IntegerLiteral}
+PRIMARY :: bit_set[Node_Kind]{.TupleType, .CompositeLiteral, .CallerName, .Identifier, .StringLiteral, .FloatLiteral, .IntegerLiteral}
 // what a literal's braces hold: values, or `name = value` for a struct
 LITERAL_ELEMENT :: EXPRESSION + bit_set[Node_Kind]{.FieldInit}
 // statements whose expressions are followed by a `{`: a name there is not the start of a composite literal
@@ -337,6 +343,7 @@ KIND_NAMES := [Node_Kind]string {
 	.Import              = "import",
 	.VariableDeclaration = "var",
 	.TypedVariable       = "typed_var",
+	.MultiVariable       = "multi_var",
 	.StructDeclaration   = "struct",
 	.UnionDeclaration    = "union",
 	.EnumDeclaration     = "enum",
@@ -355,9 +362,12 @@ KIND_NAMES := [Node_Kind]string {
 	.DynamicArrayType    = "dynamic_array",
 	.PointerType         = "pointer",
 	.ProcedureType       = "proc_type",
+	.TupleType           = "tuple_type",
+	.Tuple               = "tuple",
 	.Block               = "block",
 	.NoBoundsCheck       = "no_bounds_check",
 	.Assignment          = "assign",
+	.MultiAssignment     = "multi_assign",
 	.AddAssignment       = "add_assign",
 	.SubtractAssignment  = "sub_assign",
 	.MultiplyAssignment  = "mul_assign",
@@ -425,6 +435,7 @@ FIELDS := #partial [Node_Kind][]Field {
 	.Import              = {{"path", .Atom, 0, {}, false}},
 	.VariableDeclaration = {{"name", .Atom, 0, {}, false}, {"value", .Child, 0, EXPRESSION, false}},
 	.TypedVariable       = {{"name", .Atom, 0, {}, false}, {"type", .Child, 0, TYPE, false}, {"value", .Child, 1, EXPRESSION, true}},
+	.MultiVariable       = {{"names", .List, 0, {.Identifier}, false}, {"value", .Child, 1, EXPRESSION, false}},
 	.StructDeclaration   = {{"name", .Atom, 0, {}, false}, {"fields", .List, 0, {.Parameter}, false}},
 	.UnionDeclaration    = {{"name", .Atom, 0, {}, false}, {"variants", .List, 0, TYPE, false}},
 	.EnumDeclaration     = {{"name", .Atom, 0, {}, false}, {"members", .List, 0, {.EnumMember}, false}},
@@ -448,9 +459,12 @@ FIELDS := #partial [Node_Kind][]Field {
 	.DynamicArrayType    = {{"element", .Child, 0, TYPE, false}},
 	.PointerType         = {{"element", .Child, 0, TYPE, false}},
 	.ProcedureType       = {{"parameters", .List, 0, TYPE, false}, {"result", .Child, 1, TYPE, true}},
+	.TupleType           = {{"types", .List, 0, TYPE - {.TupleType}, false}},
+	.Tuple               = {{"first", .Child, 0, EXPRESSION, false}, {"second", .Child, 1, EXPRESSION, false}, {"rest", .List, 2, EXPRESSION, false}},
 	.Block               = {{"statements", .List, 0, STATEMENT, false}},
 	.NoBoundsCheck       = {{"body", .Child, 0, {.Block}, false}},
 	.Assignment          = TARGET_VALUE,
+	.MultiAssignment     = {{"targets", .List, 0, EXPRESSION, false}, {"value", .Child, 1, EXPRESSION, false}},
 	.AddAssignment       = TARGET_VALUE,
 	.SubtractAssignment  = TARGET_VALUE,
 	.MultiplyAssignment  = TARGET_VALUE,
@@ -470,7 +484,7 @@ FIELDS := #partial [Node_Kind][]Field {
 	.Break               = {},
 	.Continue            = {},
 	.Defer               = {{"statement", .Child, 0, STATEMENT, false}},
-	.Return              = {{"value", .Child, 0, EXPRESSION, true}},
+	.Return              = {{"value", .Child, 0, RETURN_VALUE, true}},
 	.ExpressionStatement = {{"expression", .Child, 0, EXPRESSION, false}},
 	.FunctionCall        = {{"function", .Child, 0, EXPRESSION, false}, {"arguments", .List, 1, EXPRESSION_OR_TYPE, false}},
 	.Selector            = {{"base", .Child, 0, EXPRESSION, false}, {"name", .Atom, 0, {}, false}},

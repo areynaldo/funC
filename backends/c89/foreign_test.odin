@@ -124,3 +124,27 @@ main :: proc() {
 	testing.expect(t, strings.contains(tests, "double(3) == 6"), tests)
 	testing.expect_value(t, len(diagnostics), 0)
 }
+
+@(test)
+test_several_results_become_a_struct :: proc(t: ^testing.T) {
+	output := generate_from_odin(t, `package main
+import "core:fmt"
+
+divide :: proc(a: int, b: int) -> (int, bool) {
+    if b == 0 {
+        return 0, false
+    }
+    return a / b, true
+}
+
+main :: proc() {
+    q, ok := divide(10, 2)
+    _, bad := divide(1, 0)
+    q, ok = divide(8, 4)
+    fmt.println(q, ok, bad)
+}
+`)
+	testing.expect(t, strings.contains(output, "Tuple_i32_bool"), output)
+	testing.expect(t, strings.contains(output, "funC_make_Tuple_i32_bool"), output)
+	testing.expect(t, strings.contains(output, "funC_results.f1"), output)
+}

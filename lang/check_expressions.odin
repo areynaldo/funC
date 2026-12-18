@@ -15,7 +15,7 @@ parse_integer :: proc(text: string) -> (i64, bool) {
 INTEGER_MAXIMUM := [Type_Kind]i64 {
 	.I32 = 2147483647, .I16 = 32767, .I8 = 127, .I64 = max(i64),
 	.U8 = 255, .U16 = 65535, .U32 = 4294967295, .U64 = max(i64),
-	.Invalid = 0, .None = 0, .Nil = 0, .Bool = 0, .F32 = 0, .F64 = 0, .String = 0, .CString = 0, .RawPtr = 0, .Allocator = 0,
+	.Invalid = 0, .None = 0, .Nil = 0, .Bool = 0, .F32 = 0, .F64 = 0, .String = 0, .CString = 0, .RawPtr = 0, .Allocator = 0, .Tuple = 0,
 	.Array = 0, .Soa_Array = 0, .Slice = 0, .Dynamic_Array = 0, .Pointer = 0, .Procedure = 0, .Struct = 0, .Union = 0, .Enum = 0, .Bit_Set = 0, .Distinct = 0,
 }
 

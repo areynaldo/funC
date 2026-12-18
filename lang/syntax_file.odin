@@ -343,7 +343,10 @@ compile_syntax :: proc(syntax: ^Syntax) {
 			length := 0
 			if is_word(rest[0]) {
 				for length < len(rest) && is_word(rest[length]) do length += 1
-				syntax.reserved[rest[:length]] = true
+				// `_` before a comma is a name that drops a value (Go's `for _, x := range`, and `a, _ := f()` in any view);
+				// `_` alone is a syntax's own word, like GDScript's default case
+				drops_a_value := rest[:length] == "_" && length < len(rest) && rest[length] == ','
+				if !drops_a_value do syntax.reserved[rest[:length]] = true
 			} else if rest[0] != ' ' {
 				for length < len(rest) && rest[length] != ' ' && !is_word(rest[length]) do length += 1
 				symbol := rest[:length]

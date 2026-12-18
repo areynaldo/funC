@@ -28,6 +28,10 @@ for_each = 'for ' variable ' in ' collection ' do' body newline 'end'
 switch = 'switch ' subject ' do' indent cases*line dedent newline 'end'
 type_switch = 'switch ' binding ' in ' subject ' do' indent cases*line dedent newline 'end'
 case = 'case' [' ' values*', '] ':' indent body*line dedent
+tuple_type = '(' types*', ' ')'
+tuple = first ', ' second rest+', '
+multi_var = 'local ' names*', ' ' = ' value
+multi_assign = targets*', ' ' = ' value
 return = 'return' [' ' value]
 call   = function '(' arguments*', ' ')'
 select = base '.' name

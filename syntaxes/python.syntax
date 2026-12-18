@@ -31,6 +31,10 @@ block  = ':' indent statements*line dedent
 expr   = expression
 if     = 'if ' condition then [newline 'else' otherwise]
 while  = 'while ' condition body
+tuple_type = 'Tuple[' types*', ' ']'
+tuple = first ', ' second rest+', '
+multi_var = 'var ' names*', ' ' = ' value
+multi_assign = targets*', ' ' = ' value
 return = 'return' [' ' value]
 call   = function '(' arguments*', ' ')'
 select = base '.' name

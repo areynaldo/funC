@@ -42,6 +42,10 @@ type_switch = 'switch ' binding ' in ' subject ' {' indent cases*line dedent new
 case   = 'case' [' ' values*', '] ':' indent body*line dedent
 break  = 'break;'
 continue = 'continue;'
+tuple_type = '(' types*', ' ')'
+tuple = '(' first ', ' second rest+', ' ')'
+multi_var = 'let (' names*', ' ') = ' value ';'
+multi_assign = '(' targets*', ' ') = ' value ';'
 return = 'return' [' ' value] ';'
 call   = function '(' arguments*', ' ')'
 select = base '.' name

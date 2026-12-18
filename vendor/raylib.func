@@ -1,0 +1,189 @@
+(file "raylib"
+    ; raylib 6.x for funC: the part of the C API that a small game needs. Written once, here, in the
+    ; Odin view; it works from every view. Names are the C names (the way Odin's vendor:raylib writes them
+    ; without a prefix), and `import "vendor:raylib"` brings them in as they are.
+    ;
+    ; To build a program that uses it: a project with `include` (where raylib.h is), `libs` (where
+    ; libraylib.a is) and, on Windows, `flags = -lopengl32 -lgdi32 -lwinmm -lshell32 -luser32`.
+    ; `funC build` does the rest.
+
+    (directive "link" (str "raylib"))
+
+    ; ---- types ----
+
+    (directive "foreign" (str "raylib.h") (struct "Vector2"
+        (param "x" (type "f32"))
+        (param "y" (type "f32"))))
+
+    (directive "foreign" (str "raylib.h") (struct "Rectangle"
+        (param "x" (type "f32"))
+        (param "y" (type "f32"))
+        (param "width" (type "f32"))
+        (param "height" (type "f32"))))
+
+    (directive "foreign" (str "raylib.h") (struct "Color"
+        (param "r" (type "u8"))
+        (param "g" (type "u8"))
+        (param "b" (type "u8"))
+        (param "a" (type "u8"))))
+
+    ; ---- window and frame ----
+
+    (directive "foreign" (str "raylib.h") (proc "InitWindow" (params (param "width" (type "i32")) (param "height" (type "i32")) (param "title" (type "cstring")))
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "CloseWindow"
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "WindowShouldClose" (type "bool")
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "SetWindowTitle" (params (param "title" (type "cstring")))
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "SetConfigFlags" (params (param "flags" (type "u32")))
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "GetScreenWidth" (type "i32")
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "GetScreenHeight" (type "i32")
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "SetTargetFPS" (params (param "fps" (type "i32")))
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "GetFrameTime" (type "f32")
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "GetTime" (type "f64")
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "GetFPS" (type "i32")
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "SetTraceLogLevel" (params (param "level" (type "i32")))
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "BeginDrawing"
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "EndDrawing"
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "ClearBackground" (params (param "color" (type "Color")))
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "TakeScreenshot" (params (param "file_name" (type "cstring")))
+        (block)))
+
+    ; ---- input ----
+
+    (directive "foreign" (str "raylib.h") (proc "IsKeyPressed" (params (param "key" (type "i32"))) (type "bool")
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "IsKeyDown" (params (param "key" (type "i32"))) (type "bool")
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "IsKeyReleased" (params (param "key" (type "i32"))) (type "bool")
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "GetKeyPressed" (type "i32")
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "IsMouseButtonPressed" (params (param "button" (type "i32"))) (type "bool")
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "IsMouseButtonDown" (params (param "button" (type "i32"))) (type "bool")
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "GetMouseX" (type "i32")
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "GetMouseY" (type "i32")
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "GetMousePosition" (type "Vector2")
+        (block)))
+
+    ; ---- random ----
+
+    (directive "foreign" (str "raylib.h") (proc "SetRandomSeed" (params (param "seed" (type "u32")))
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "GetRandomValue" (params (param "low" (type "i32")) (param "high" (type "i32"))) (type "i32")
+        (block)))
+
+    ; ---- shapes ----
+
+    (directive "foreign" (str "raylib.h") (proc "DrawLine" (params (param "x1" (type "i32")) (param "y1" (type "i32")) (param "x2" (type "i32")) (param "y2" (type "i32")) (param "color" (type "Color")))
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "DrawLineEx" (params (param "start" (type "Vector2")) (param "end" (type "Vector2")) (param "thickness" (type "f32")) (param "color" (type "Color")))
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "DrawCircle" (params (param "x" (type "i32")) (param "y" (type "i32")) (param "radius" (type "f32")) (param "color" (type "Color")))
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "DrawCircleV" (params (param "center" (type "Vector2")) (param "radius" (type "f32")) (param "color" (type "Color")))
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "DrawEllipse" (params (param "x" (type "i32")) (param "y" (type "i32")) (param "radius_h" (type "f32")) (param "radius_v" (type "f32")) (param "color" (type "Color")))
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "DrawRectangle" (params (param "x" (type "i32")) (param "y" (type "i32")) (param "width" (type "i32")) (param "height" (type "i32")) (param "color" (type "Color")))
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "DrawRectangleRec" (params (param "rectangle" (type "Rectangle")) (param "color" (type "Color")))
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "DrawRectangleLines" (params (param "x" (type "i32")) (param "y" (type "i32")) (param "width" (type "i32")) (param "height" (type "i32")) (param "color" (type "Color")))
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "DrawRectangleGradientV" (params (param "x" (type "i32")) (param "y" (type "i32")) (param "width" (type "i32")) (param "height" (type "i32")) (param "top" (type "Color")) (param "bottom" (type "Color")))
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "DrawRectangleRounded" (params (param "rectangle" (type "Rectangle")) (param "roundness" (type "f32")) (param "segments" (type "i32")) (param "color" (type "Color")))
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "DrawTriangle" (params (param "a" (type "Vector2")) (param "b" (type "Vector2")) (param "c" (type "Vector2")) (param "color" (type "Color")))
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "DrawPoly" (params (param "center" (type "Vector2")) (param "sides" (type "i32")) (param "radius" (type "f32")) (param "rotation" (type "f32")) (param "color" (type "Color")))
+        (block)))
+
+    ; ---- collisions ----
+
+    (directive "foreign" (str "raylib.h") (proc "CheckCollisionRecs" (params (param "a" (type "Rectangle")) (param "b" (type "Rectangle"))) (type "bool")
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "CheckCollisionCircleRec" (params (param "center" (type "Vector2")) (param "radius" (type "f32")) (param "rectangle" (type "Rectangle"))) (type "bool")
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "CheckCollisionPointRec" (params (param "point" (type "Vector2")) (param "rectangle" (type "Rectangle"))) (type "bool")
+        (block)))
+
+    ; ---- text ----
+
+    (directive "foreign" (str "raylib.h") (proc "DrawText" (params (param "text" (type "cstring")) (param "x" (type "i32")) (param "y" (type "i32")) (param "size" (type "i32")) (param "color" (type "Color")))
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "DrawFPS" (params (param "x" (type "i32")) (param "y" (type "i32")))
+        (block)))
+    (directive "foreign" (str "raylib.h") (proc "MeasureText" (params (param "text" (type "cstring")) (param "size" (type "i32"))) (type "i32")
+        (block)))
+    ; C's printf-style TextFormat takes any arguments; funC has no varargs, so this is the one-integer form
+    (directive "foreign" (str "raylib.h") (str "TextFormat") (proc "FormatInt" (params (param "format" (type "cstring")) (param "value" (type "i32"))) (type "cstring")
+        (block)))
+
+    ; ---- colors ----
+    ; the header defines these as macros and enums: the types and values here are what funC assumes of them
+
+    (directive "foreign" (str "raylib.h") (proc "Fade" (params (param "color" (type "Color")) (param "alpha" (type "f32"))) (type "Color")
+        (block)))
+
+    (directive "foreign" (str "raylib.h") (const "LIGHTGRAY" (literal (type "Color") (int 200) (int 200) (int 200) (int 255))))
+    (directive "foreign" (str "raylib.h") (const "GRAY" (literal (type "Color") (int 130) (int 130) (int 130) (int 255))))
+    (directive "foreign" (str "raylib.h") (const "DARKGRAY" (literal (type "Color") (int 80) (int 80) (int 80) (int 255))))
+    (directive "foreign" (str "raylib.h") (const "YELLOW" (literal (type "Color") (int 253) (int 249) (int 0) (int 255))))
+    (directive "foreign" (str "raylib.h") (const "GOLD" (literal (type "Color") (int 255) (int 203) (int 0) (int 255))))
+    (directive "foreign" (str "raylib.h") (const "ORANGE" (literal (type "Color") (int 255) (int 161) (int 0) (int 255))))
+    (directive "foreign" (str "raylib.h") (const "PINK" (literal (type "Color") (int 255) (int 109) (int 194) (int 255))))
+    (directive "foreign" (str "raylib.h") (const "RED" (literal (type "Color") (int 230) (int 41) (int 55) (int 255))))
+    (directive "foreign" (str "raylib.h") (const "MAROON" (literal (type "Color") (int 190) (int 33) (int 55) (int 255))))
+    (directive "foreign" (str "raylib.h") (const "GREEN" (literal (type "Color") (int 0) (int 228) (int 48) (int 255))))
+    (directive "foreign" (str "raylib.h") (const "LIME" (literal (type "Color") (int 0) (int 158) (int 47) (int 255))))
+    (directive "foreign" (str "raylib.h") (const "DARKGREEN" (literal (type "Color") (int 0) (int 117) (int 44) (int 255))))
+    (directive "foreign" (str "raylib.h") (const "SKYBLUE" (literal (type "Color") (int 102) (int 191) (int 255) (int 255))))
+    (directive "foreign" (str "raylib.h") (const "BLUE" (literal (type "Color") (int 0) (int 121) (int 241) (int 255))))
+    (directive "foreign" (str "raylib.h") (const "DARKBLUE" (literal (type "Color") (int 0) (int 82) (int 172) (int 255))))
+    (directive "foreign" (str "raylib.h") (const "PURPLE" (literal (type "Color") (int 200) (int 122) (int 255) (int 255))))
+    (directive "foreign" (str "raylib.h") (const "VIOLET" (literal (type "Color") (int 135) (int 60) (int 190) (int 255))))
+    (directive "foreign" (str "raylib.h") (const "BEIGE" (literal (type "Color") (int 211) (int 176) (int 131) (int 255))))
+    (directive "foreign" (str "raylib.h") (const "BROWN" (literal (type "Color") (int 127) (int 106) (int 79) (int 255))))
+    (directive "foreign" (str "raylib.h") (const "WHITE" (literal (type "Color") (int 255) (int 255) (int 255) (int 255))))
+    (directive "foreign" (str "raylib.h") (const "BLACK" (literal (type "Color") (int 0) (int 0) (int 0) (int 255))))
+    (directive "foreign" (str "raylib.h") (const "BLANK" (literal (type "Color") (int 0) (int 0) (int 0) (int 0))))
+    (directive "foreign" (str "raylib.h") (const "RAYWHITE" (literal (type "Color") (int 245) (int 245) (int 245) (int 255))))
+
+    ; ---- keys and buttons ----
+
+    (directive "foreign" (str "raylib.h") (const "KEY_SPACE" (int 32)))
+    (directive "foreign" (str "raylib.h") (const "KEY_ESCAPE" (int 256)))
+    (directive "foreign" (str "raylib.h") (const "KEY_ENTER" (int 257)))
+    (directive "foreign" (str "raylib.h") (const "KEY_RIGHT" (int 262)))
+    (directive "foreign" (str "raylib.h") (const "KEY_LEFT" (int 263)))
+    (directive "foreign" (str "raylib.h") (const "KEY_DOWN" (int 264)))
+    (directive "foreign" (str "raylib.h") (const "KEY_UP" (int 265)))
+    (directive "foreign" (str "raylib.h") (const "KEY_P" (int 80)))
+    (directive "foreign" (str "raylib.h") (const "KEY_R" (int 82)))
+
+    (directive "foreign" (str "raylib.h") (const "MOUSE_BUTTON_LEFT" (int 0)))
+    (directive "foreign" (str "raylib.h") (const "MOUSE_BUTTON_RIGHT" (int 1)))
+
+    (directive "foreign" (str "raylib.h") (const "FLAG_VSYNC_HINT" (int 64)))
+    (directive "foreign" (str "raylib.h") (const "FLAG_MSAA_4X_HINT" (int 32)))
+    (directive "foreign" (str "raylib.h") (const "FLAG_WINDOW_RESIZABLE" (int 4)))
+    (directive "foreign" (str "raylib.h") (const "LOG_NONE" (int 7))))

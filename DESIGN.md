@@ -9,6 +9,8 @@ The core stays small and fixed. Everything that grows the language goes through 
 | Directive / annotation | `DIRECTIVES` (`directives.odin`) | A row (name, what it may be attached to, arity, check procedure). No node kind, no syntax change. |
 | Syntax | `syntaxes/*.syntax` | A file. Kinds it doesn't spell print as the tree form. |
 
+**Influences.** Odin (the language and its way of writing bindings), Jai (hygienic macros and metaprogramming in the same language) and Dion (Dion Systems: Ryan Fleury and Allen Webster; the program is a tree, notation is a view). See the README.
+
 ## Directives (done)
 
 `Directive` is one node kind: `name`, `arguments`, optional `target`. Standing alone (`#assert(N > 0)`) or in front of a declaration or statement (`#name(args) decl`) is the same node, so there is one path through every pass. `unwrap` and `list_unwrapped` strip them, so passes that look for declarations by kind never see a wrapper. A directive can wrap a directive.
@@ -18,7 +20,9 @@ Planned directives, each one row:
 - `#assert` (done), `#deprecated("why")`, `#link_name("c_name")`, `#export`, `#inline`, `#test`.
 - Anything a plugin wants to store: until annotation tables exist (TODO step 3), an unknown directive is an error; afterwards it is kept as data and a pass may claim it.
 
-## Multiple results and `or_return` (next)
+## Multiple results (done), `or_return` (next)
+
+Done: `-> (int, bool)`, `return a, b`, `a, b := f()`, `a, b = f()`, `_` to drop one, and `return f()` forwarding. A `Type_Kind.Tuple`, one generated struct per shape (`Tuple_i32_bool`), a generated function to build it. Spelled natively in the Odin, Go, Rust, Lua and Python views; the others print the tree form. Still to do: `or_return`.
 
 - A procedure's `result` becomes a list (Odin's `-> (int, bool)`). One result stays one result: the list has a single item, no special case.
 - The checker gives a procedure a *tuple type*: a `Type_Kind.Tuple` interned like procedure types (`type_lists` already stores counted lists of types).
@@ -50,7 +54,7 @@ Odin's way: a binding is a package written in the language, not a generated blob
 - **`#foreign("raylib.h") InitWindow :: proc(width: int, height: int, title: cstring) {}`** says a procedure, a struct or a constant is declared by a C header. The body is empty (every view can write that; Odin's `---` would need a new syntax part). The generated C includes the header once and writes nothing for the declaration: no prototype, no typedef, no renamed name. A second argument names the C symbol: `#foreign("raylib.h", "TextFormat") FormatInt :: proc(...)` (Odin's `link_name`). Declaring a struct or a constant is how funC learns its fields and type; the header stays the truth (raylib's `RED` is a macro, and the generated C uses it).
 - **`#link("raylib")`** says what to link. The project says where things are (`include`, `libs`, `sources`, `flags`, `cc`), because that differs per machine.
 - **`cstring`** is C's `const char *`. A string literal is a cstring where one is asked for, a `string` value never is (a `string` has no 0 at the end).
-- **`import "vendor:raylib"`** brings in the declarations of `raylib.fodin` (any view's extension) from the project's `packages` folders, then from `vendor/` in funC's sources (built in with `#load_directory`). Names come in as written, unqualified (a type can't be written `rl.Color` in any syntax yet). A package is ordinary funC: it can have procedures, constants, macros, even `#meta`.
+- **`import "vendor:raylib"`** brings in the declarations of `raylib.func` (a `.func` file, the canonical form) from the project's `packages` folders, then from `vendor/` in funC's sources (built in with `#load_directory`). Names come in as written, unqualified (a type can't be written `rl.Color` in any syntax yet). A package is ordinary funC: it can have procedures, constants, macros, even `#meta`.
 - **`funC build file [-o out]` and `funC run file`** generate C89, find a C compiler (the project's `cc`, else zig, gcc, clang, cc, tcc) and link. A program that calls C is built as GNU C99 (headers are not C89 and `bool` is C99); one that doesn't stays strict C89.
 - **Struct layout** is C's by construction. Foreign structs aren't redefined at all.
 

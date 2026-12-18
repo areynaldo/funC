@@ -33,6 +33,7 @@ Type_Kind :: enum u8 {
 	Dynamic_Array, // a slice that grows: data, length, capacity and the allocator it grows with
 	Pointer,
 	Procedure,
+	Tuple, // what a procedure with several results gives back: the types are kept like a procedure's parameters
 	Struct,
 	Union,
 	Enum,
@@ -112,6 +113,23 @@ procedure_type :: proc(tree: ^Tree, parameters: []Type, result: Type) -> Type {
 	return Type(len(tree.type_entries) - 1)
 }
 
+tuple_type :: proc(tree: ^Tree, types: []Type) -> Type {
+	for entry, index in tree.type_entries {
+		if entry.kind != .Tuple do continue
+		existing := procedure_parameters(tree, Type(index))
+		if len(existing) != len(types) do continue
+		same := true
+		for member, member_index in types do same &&= existing[member_index] == member
+		if same do return Type(index)
+	}
+	start := u32(len(tree.type_lists))
+	append(&tree.type_lists, Type(len(types)))
+	append(&tree.type_lists, ..types)
+	append(&tree.type_entries, Type_Entry{.Tuple, 0, start, 0})
+	return Type(len(tree.type_entries) - 1)
+}
+
+// the types a tuple holds, or a procedure takes
 procedure_parameters :: proc(tree: ^Tree, type: Type) -> []Type {
 	start := tree.type_entries[type].count
 	return tree.type_lists[start + 1:][:tree.type_lists[start]]
@@ -192,6 +210,13 @@ write_type :: proc(tree: ^Tree, builder: ^strings.Builder, type: Type) {
 			strings.write_string(builder, " -> ")
 			write_type(tree, builder, entry.element)
 		}
+	case .Tuple:
+		strings.write_string(builder, "(")
+		for member, index in procedure_parameters(tree, type) {
+			if index > 0 do strings.write_string(builder, ", ")
+			write_type(tree, builder, member)
+		}
+		strings.write_string(builder, ")")
 	case .Struct, .Union, .Enum, .Bit_Set, .Distinct:
 		strings.write_string(builder, type_name(tree, type))
 	}

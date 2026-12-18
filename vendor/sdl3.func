@@ -1,0 +1,256 @@
+(file "sdl3"
+    ; SDL 3 for funC: windows, input, events, the 2D renderer, timing and OpenGL contexts. Names are the C names,
+    ; the way Odin's vendor:sdl3 writes them without the `SDL_` stripped, so SDL's own documentation applies as it is.
+    ; The header (SDL3/SDL.h) stays the truth: a struct lists the fields the program uses, and a constant says
+    ; the value funC assumes of a macro or enum member.
+    ;
+    ; Not covered: audio, gamepads, the GPU API, file dialogs, properties. Add what a program needs next to these,
+    ; the same way: `#foreign("SDL3/SDL.h") Name :: proc(...) {}`.
+    ;
+    ; To build a program that uses it: a project with `include` (the folder that holds SDL3/SDL.h) and `libs`
+    ; (where the SDL3 library is). On Windows copy SDL3.dll next to the program.
+
+    (directive "link" (str "SDL3"))
+
+    ; ---- types ----
+
+    (directive "foreign" (str "SDL3/SDL.h") (struct "SDL_Window"))
+    (directive "foreign" (str "SDL3/SDL.h") (struct "SDL_Renderer"))
+    (directive "foreign" (str "SDL3/SDL.h") (struct "SDL_Texture"))
+    (directive "foreign" (str "SDL3/SDL.h") (struct "SDL_Surface"))
+    (directive "foreign" (str "SDL3/SDL.h") (distinct "SDL_GLContext" (type "rawptr")))
+
+    (directive "foreign" (str "SDL3/SDL.h") (struct "SDL_FRect"
+        (param "x" (type "f32"))
+        (param "y" (type "f32"))
+        (param "w" (type "f32"))
+        (param "h" (type "f32"))))
+
+    (directive "foreign" (str "SDL3/SDL.h") (struct "SDL_FPoint"
+        (param "x" (type "f32"))
+        (param "y" (type "f32"))))
+
+    (directive "foreign" (str "SDL3/SDL.h") (struct "SDL_Rect"
+        (param "x" (type "i32"))
+        (param "y" (type "i32"))
+        (param "w" (type "i32"))
+        (param "h" (type "i32"))))
+
+    (directive "foreign" (str "SDL3/SDL.h") (struct "SDL_Color"
+        (param "r" (type "u8"))
+        (param "g" (type "u8"))
+        (param "b" (type "u8"))
+        (param "a" (type "u8"))))
+
+    ; the fields of an event that a program reads: SDL_Event is a union, `type` is the first field of every member
+    (directive "foreign" (str "SDL3/SDL.h") (struct "SDL_CommonEvent"
+        (param "type" (type "u32"))
+        (param "timestamp" (type "u64"))))
+
+    (directive "foreign" (str "SDL3/SDL.h") (struct "SDL_WindowEvent"
+        (param "type" (type "u32"))
+        (param "timestamp" (type "u64"))
+        (param "windowID" (type "u32"))
+        (param "data1" (type "i32"))
+        (param "data2" (type "i32"))))
+
+    (directive "foreign" (str "SDL3/SDL.h") (struct "SDL_KeyboardEvent"
+        (param "type" (type "u32"))
+        (param "timestamp" (type "u64"))
+        (param "windowID" (type "u32"))
+        (param "which" (type "u32"))
+        (param "scancode" (type "u32"))
+        (param "key" (type "u32"))
+        (param "mod" (type "u16"))
+        (param "raw" (type "u16"))
+        (param "down" (type "bool"))
+        (param "repeat" (type "bool"))))
+
+    (directive "foreign" (str "SDL3/SDL.h") (struct "SDL_MouseMotionEvent"
+        (param "type" (type "u32"))
+        (param "timestamp" (type "u64"))
+        (param "windowID" (type "u32"))
+        (param "which" (type "u32"))
+        (param "state" (type "u32"))
+        (param "x" (type "f32"))
+        (param "y" (type "f32"))
+        (param "xrel" (type "f32"))
+        (param "yrel" (type "f32"))))
+
+    (directive "foreign" (str "SDL3/SDL.h") (struct "SDL_MouseButtonEvent"
+        (param "type" (type "u32"))
+        (param "timestamp" (type "u64"))
+        (param "windowID" (type "u32"))
+        (param "which" (type "u32"))
+        (param "button" (type "u8"))
+        (param "down" (type "bool"))
+        (param "clicks" (type "u8"))
+        (param "x" (type "f32"))
+        (param "y" (type "f32"))))
+
+    (directive "foreign" (str "SDL3/SDL.h") (struct "SDL_MouseWheelEvent"
+        (param "type" (type "u32"))
+        (param "timestamp" (type "u64"))
+        (param "windowID" (type "u32"))
+        (param "which" (type "u32"))
+        (param "x" (type "f32"))
+        (param "y" (type "f32"))))
+
+    (directive "foreign" (str "SDL3/SDL.h") (struct "SDL_Event"
+        (param "type" (type "u32"))
+        (param "common" (type "SDL_CommonEvent"))
+        (param "window" (type "SDL_WindowEvent"))
+        (param "key" (type "SDL_KeyboardEvent"))
+        (param "motion" (type "SDL_MouseMotionEvent"))
+        (param "button" (type "SDL_MouseButtonEvent"))
+        (param "wheel" (type "SDL_MouseWheelEvent"))))
+
+    ; ---- start and stop ----
+
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_Init" (params (param "flags" (type "u32"))) (type "bool")
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_Quit"
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_GetError" (type "cstring")
+        (block)))
+
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_INIT_AUDIO" (int 0x10)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_INIT_VIDEO" (int 0x20)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_INIT_JOYSTICK" (int 0x200)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_INIT_GAMEPAD" (int 0x2000)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_INIT_EVENTS" (int 0x4000)))
+
+    ; ---- windows ----
+
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_CreateWindow" (params (param "title" (type "cstring")) (param "w" (type "i32")) (param "h" (type "i32")) (param "flags" (type "u64"))) (pointer (type "SDL_Window"))
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_DestroyWindow" (params (param "window" (pointer (type "SDL_Window"))))
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_SetWindowTitle" (params (param "window" (pointer (type "SDL_Window"))) (param "title" (type "cstring"))) (type "bool")
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_SetWindowSize" (params (param "window" (pointer (type "SDL_Window"))) (param "w" (type "i32")) (param "h" (type "i32"))) (type "bool")
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_GetWindowSize" (params (param "window" (pointer (type "SDL_Window"))) (param "w" (pointer (type "i32"))) (param "h" (pointer (type "i32")))) (type "bool")
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_GetWindowSizeInPixels" (params (param "window" (pointer (type "SDL_Window"))) (param "w" (pointer (type "i32"))) (param "h" (pointer (type "i32")))) (type "bool")
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_ShowWindow" (params (param "window" (pointer (type "SDL_Window")))) (type "bool")
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_HideWindow" (params (param "window" (pointer (type "SDL_Window")))) (type "bool")
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_SetWindowFullscreen" (params (param "window" (pointer (type "SDL_Window"))) (param "fullscreen" (type "bool"))) (type "bool")
+        (block)))
+
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_WINDOW_FULLSCREEN" (int 0x1)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_WINDOW_OPENGL" (int 0x2)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_WINDOW_HIDDEN" (int 0x8)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_WINDOW_BORDERLESS" (int 0x10)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_WINDOW_RESIZABLE" (int 0x20)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_WINDOW_HIGH_PIXEL_DENSITY" (int 0x2000)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_WINDOW_VULKAN" (int 0x10000000)))
+
+    ; ---- the 2D renderer ----
+
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_CreateRenderer" (params (param "window" (pointer (type "SDL_Window"))) (param "name" (type "cstring"))) (pointer (type "SDL_Renderer"))
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_DestroyRenderer" (params (param "renderer" (pointer (type "SDL_Renderer"))))
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_SetRenderDrawColor" (params (param "renderer" (pointer (type "SDL_Renderer"))) (param "r" (type "u8")) (param "g" (type "u8")) (param "b" (type "u8")) (param "a" (type "u8"))) (type "bool")
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_RenderClear" (params (param "renderer" (pointer (type "SDL_Renderer")))) (type "bool")
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_RenderPresent" (params (param "renderer" (pointer (type "SDL_Renderer")))) (type "bool")
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_RenderPoint" (params (param "renderer" (pointer (type "SDL_Renderer"))) (param "x" (type "f32")) (param "y" (type "f32"))) (type "bool")
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_RenderLine" (params (param "renderer" (pointer (type "SDL_Renderer"))) (param "x1" (type "f32")) (param "y1" (type "f32")) (param "x2" (type "f32")) (param "y2" (type "f32"))) (type "bool")
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_RenderRect" (params (param "renderer" (pointer (type "SDL_Renderer"))) (param "rect" (pointer (type "SDL_FRect")))) (type "bool")
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_RenderFillRect" (params (param "renderer" (pointer (type "SDL_Renderer"))) (param "rect" (pointer (type "SDL_FRect")))) (type "bool")
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_RenderTexture" (params (param "renderer" (pointer (type "SDL_Renderer"))) (param "texture" (pointer (type "SDL_Texture"))) (param "source" (pointer (type "SDL_FRect"))) (param "destination" (pointer (type "SDL_FRect")))) (type "bool")
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_SetRenderVSync" (params (param "renderer" (pointer (type "SDL_Renderer"))) (param "vsync" (type "i32"))) (type "bool")
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_DestroyTexture" (params (param "texture" (pointer (type "SDL_Texture"))))
+        (block)))
+
+    ; ---- events and input ----
+
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_PollEvent" (params (param "event" (pointer (type "SDL_Event")))) (type "bool")
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_WaitEvent" (params (param "event" (pointer (type "SDL_Event")))) (type "bool")
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_GetKeyboardState" (params (param "count" (pointer (type "i32")))) (pointer (type "bool"))
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_GetMouseState" (params (param "x" (pointer (type "f32"))) (param "y" (pointer (type "f32")))) (type "u32")
+        (block)))
+
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_EVENT_QUIT" (int 0x100)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_EVENT_WINDOW_RESIZED" (int 0x206)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_EVENT_WINDOW_CLOSE_REQUESTED" (int 0x210)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_EVENT_KEY_DOWN" (int 0x300)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_EVENT_KEY_UP" (int 0x301)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_EVENT_MOUSE_MOTION" (int 0x400)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_EVENT_MOUSE_BUTTON_DOWN" (int 0x401)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_EVENT_MOUSE_BUTTON_UP" (int 0x402)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_EVENT_MOUSE_WHEEL" (int 0x403)))
+
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDLK_RETURN" (int 0x0d)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDLK_ESCAPE" (int 0x1b)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDLK_SPACE" (int 0x20)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDLK_A" (int 0x61)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDLK_D" (int 0x64)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDLK_S" (int 0x73)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDLK_W" (int 0x77)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDLK_RIGHT" (int 0x4000004f)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDLK_LEFT" (int 0x40000050)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDLK_DOWN" (int 0x40000051)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDLK_UP" (int 0x40000052)))
+
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_BUTTON_LEFT" (int 1)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_BUTTON_MIDDLE" (int 2)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_BUTTON_RIGHT" (int 3)))
+
+    ; ---- time ----
+
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_GetTicks" (type "u64")
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_GetTicksNS" (type "u64")
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_GetPerformanceCounter" (type "u64")
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_GetPerformanceFrequency" (type "u64")
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_Delay" (params (param "ms" (type "u32")))
+        (block)))
+
+    ; ---- OpenGL ----
+
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_GL_CreateContext" (params (param "window" (pointer (type "SDL_Window")))) (type "SDL_GLContext")
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_GL_DestroyContext" (params (param "context" (type "SDL_GLContext"))) (type "bool")
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_GL_MakeCurrent" (params (param "window" (pointer (type "SDL_Window"))) (param "context" (type "SDL_GLContext"))) (type "bool")
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_GL_SwapWindow" (params (param "window" (pointer (type "SDL_Window")))) (type "bool")
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_GL_SetSwapInterval" (params (param "interval" (type "i32"))) (type "bool")
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_GL_SetAttribute" (params (param "attribute" (type "i32")) (param "value" (type "i32"))) (type "bool")
+        (block)))
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_GL_GetProcAddress" (params (param "name" (type "cstring"))) (type "rawptr")
+        (block)))
+
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_GL_CONTEXT_MAJOR_VERSION" (int 17)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_GL_CONTEXT_MINOR_VERSION" (int 18)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_GL_CONTEXT_PROFILE_MASK" (int 20)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_GL_CONTEXT_PROFILE_CORE" (int 0x1)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_GL_DOUBLEBUFFER" (int 5)))
+    (directive "foreign" (str "SDL3/SDL.h") (const "SDL_GL_DEPTH_SIZE" (int 6)))
+
+    ; ---- Vulkan ----
+
+    (directive "foreign" (str "SDL3/SDL_vulkan.h") (proc "SDL_Vulkan_GetInstanceExtensions" (params (param "count" (pointer (type "u32")))) (pointer (type "cstring"))
+        (block))))

@@ -115,12 +115,15 @@ Guiding rules:
 - [ ] `#run` in expressions (compile-time values), `#code` quoting for `#meta`, reflection (`#fields`), macro-name lookup at the definition site (needs `Symbol_Id`).
 - [ ] Spans of expanded nodes all point at the call (or the `#meta`); a macro's own mistakes show there. Map them to the macro body with a "in this expansion of" note.
 - [ ] An editor view of the expanded program (a virtual document), and `func.project` per-file narrowing (`#views(...)`).
-- [x] Bindings: `#foreign("header.h"[, "c_name"])` on procedures, structs and constants, `#link("lib")`, `cstring`, constant struct initializers at file scope. `vendor/raylib.fodin` binds raylib; `examples/flappy` is a game made with it. See [DESIGN.md](DESIGN.md).
+- [x] Bindings: `#foreign("header.h"[, "c_name"])` on procedures, structs and constants, `#link("lib")`, `cstring`, constant struct initializers at file scope. `vendor/raylib.func` binds raylib; `examples/flappy` is a game made with it. See [DESIGN.md](DESIGN.md).
 - [x] `funC build` and `funC run`: C89 -> zig/gcc/clang/tcc -> executable, with the project's `include`, `libs`, `sources`, `flags`, `cc`.
 - [x] Bindings: `vendor:sdl3`, `vendor:opengl` (1.1), `vendor:win32`, `vendor:vulkan` (instance), `rawptr`, foreign handles (`distinct rawptr`), hexadecimal literals, `nil` for `cstring`.
-- [ ] Bindings: bigger coverage (SDL audio and gamepads, Vulkan devices and swapchains, GL 3+ through a loader), variadic C functions, callbacks, `#packed`, `#align`, qualified names (`rl.Color` in a type), platform conditions in a package. A header-to-binding generator (an Odin program that reads the header and writes the `.fodin`) is the way past hand-written coverage.
+- [ ] Bindings: bigger coverage (SDL audio and gamepads, Vulkan devices and swapchains, GL 3+ through a loader), variadic C functions, callbacks, `#packed`, `#align`, qualified names (`rl.Color` in a type), platform conditions in a package. A header-to-binding generator (an Odin program that reads the header and writes the `.func`) is the way past hand-written coverage.
 - [ ] More directives: `#deprecated` (needs warning severity), `#link_name`, `#foreign`, `#packed`, `#align`, `#test`.
-- [ ] Multiple return values (a generated struct per result shape), `or_return`.
+- [x] Multiple return values (a generated struct per result shape).
+- [ ] `or_return`.
+- [x] `funC test`: `#test` procedures with `expect` and `expect_equal`.
+- [x] Bindings are `.func` files (the canonical form) in `vendor/`.
 - [ ] `map`.
 - [ ] Generic structs (`Pair :: struct($A, $B)`), explicit `$T: typeid` parameters, `where` clauses.
 - [x] Named fields in literals (`Point{y = 1, x = 2}`, `FieldInit`), in any order; a literal helper per field order in C89.

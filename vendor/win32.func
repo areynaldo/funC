@@ -1,0 +1,126 @@
+(file "win32"
+    ; Win32 for funC: the calls a program makes without a window procedure: time, sleep, message boxes, the cursor
+    ; and keyboard state, the console, errors and loading libraries. Names are the C names, from <windows.h>.
+    ;
+    ; Not covered: windows and their procedures (`RegisterClass`, `CreateWindowEx`, `DispatchMessage` need a
+    ; callback, which funC cannot pass to C yet), COM, Direct3D. Use `vendor:sdl3` for a window, and ask it for the
+    ; native handle when a Win32 call needs one.
+    ;
+    ; A handle (HWND, HMODULE, HANDLE) is a pointer the system owns: `distinct rawptr`, the way Odin's core:sys/windows
+    ; writes it. It takes `nil` and nothing else.
+    ;
+    ; Link flags go in the project: `flags = -luser32 -lkernel32` (the C compiler links kernel32 by itself).
+
+    (directive "foreign" (str "windows.h") (distinct "HWND" (type "rawptr")))
+    (directive "foreign" (str "windows.h") (distinct "HMODULE" (type "rawptr")))
+    (directive "foreign" (str "windows.h") (distinct "HANDLE" (type "rawptr")))
+    (directive "foreign" (str "windows.h") (distinct "HINSTANCE" (type "rawptr")))
+
+    (directive "foreign" (str "windows.h") (struct "POINT"
+        (param "x" (type "i32"))
+        (param "y" (type "i32"))))
+
+    (directive "foreign" (str "windows.h") (struct "RECT"
+        (param "left" (type "i32"))
+        (param "top" (type "i32"))
+        (param "right" (type "i32"))
+        (param "bottom" (type "i32"))))
+
+    ; LARGE_INTEGER is a union in C; QuadPart is its 64-bit member
+    (directive "foreign" (str "windows.h") (struct "LARGE_INTEGER"
+        (param "QuadPart" (type "i64"))))
+
+    ; ---- time ----
+
+    (directive "foreign" (str "windows.h") (proc "GetTickCount64" (type "u64")
+        (block)))
+    (directive "foreign" (str "windows.h") (proc "Sleep" (params (param "milliseconds" (type "u32")))
+        (block)))
+    (directive "foreign" (str "windows.h") (proc "QueryPerformanceCounter" (params (param "count" (pointer (type "LARGE_INTEGER")))) (type "bool")
+        (block)))
+    (directive "foreign" (str "windows.h") (proc "QueryPerformanceFrequency" (params (param "frequency" (pointer (type "LARGE_INTEGER")))) (type "bool")
+        (block)))
+
+    ; ---- user32: boxes, the cursor, the keyboard ----
+
+    (directive "foreign" (str "windows.h") (proc "MessageBoxA" (params (param "window" (type "HWND")) (param "text" (type "cstring")) (param "caption" (type "cstring")) (param "flags" (type "u32"))) (type "i32")
+        (block)))
+    (directive "foreign" (str "windows.h") (proc "GetSystemMetrics" (params (param "index" (type "i32"))) (type "i32")
+        (block)))
+    (directive "foreign" (str "windows.h") (proc "GetCursorPos" (params (param "point" (pointer (type "POINT")))) (type "bool")
+        (block)))
+    (directive "foreign" (str "windows.h") (proc "SetCursorPos" (params (param "x" (type "i32")) (param "y" (type "i32"))) (type "bool")
+        (block)))
+    (directive "foreign" (str "windows.h") (proc "GetAsyncKeyState" (params (param "key" (type "i32"))) (type "i16")
+        (block)))
+    (directive "foreign" (str "windows.h") (proc "GetForegroundWindow" (type "HWND")
+        (block)))
+    (directive "foreign" (str "windows.h") (proc "GetClientRect" (params (param "window" (type "HWND")) (param "rectangle" (pointer (type "RECT")))) (type "bool")
+        (block)))
+    (directive "foreign" (str "windows.h") (proc "SetWindowTextA" (params (param "window" (type "HWND")) (param "text" (type "cstring"))) (type "bool")
+        (block)))
+    (directive "foreign" (str "windows.h") (proc "ShowWindow" (params (param "window" (type "HWND")) (param "command" (type "i32"))) (type "bool")
+        (block)))
+
+    (directive "foreign" (str "windows.h") (const "MB_OK" (int 0x0)))
+    (directive "foreign" (str "windows.h") (const "MB_OKCANCEL" (int 0x1)))
+    (directive "foreign" (str "windows.h") (const "MB_YESNO" (int 0x4)))
+    (directive "foreign" (str "windows.h") (const "MB_ICONERROR" (int 0x10)))
+    (directive "foreign" (str "windows.h") (const "MB_ICONQUESTION" (int 0x20)))
+    (directive "foreign" (str "windows.h") (const "MB_ICONWARNING" (int 0x30)))
+    (directive "foreign" (str "windows.h") (const "MB_ICONINFORMATION" (int 0x40)))
+    (directive "foreign" (str "windows.h") (const "IDOK" (int 1)))
+    (directive "foreign" (str "windows.h") (const "IDCANCEL" (int 2)))
+    (directive "foreign" (str "windows.h") (const "IDYES" (int 6)))
+    (directive "foreign" (str "windows.h") (const "IDNO" (int 7)))
+
+    (directive "foreign" (str "windows.h") (const "SM_CXSCREEN" (int 0)))
+    (directive "foreign" (str "windows.h") (const "SM_CYSCREEN" (int 1)))
+
+    (directive "foreign" (str "windows.h") (const "VK_ESCAPE" (int 0x1B)))
+    (directive "foreign" (str "windows.h") (const "VK_SPACE" (int 0x20)))
+    (directive "foreign" (str "windows.h") (const "VK_LEFT" (int 0x25)))
+    (directive "foreign" (str "windows.h") (const "VK_UP" (int 0x26)))
+    (directive "foreign" (str "windows.h") (const "VK_RIGHT" (int 0x27)))
+    (directive "foreign" (str "windows.h") (const "VK_DOWN" (int 0x28)))
+    (directive "foreign" (str "windows.h") (const "VK_LBUTTON" (int 0x01)))
+    (directive "foreign" (str "windows.h") (const "VK_RBUTTON" (int 0x02)))
+
+    (directive "foreign" (str "windows.h") (const "SW_HIDE" (int 0)))
+    (directive "foreign" (str "windows.h") (const "SW_SHOW" (int 5)))
+    (directive "foreign" (str "windows.h") (const "SW_MAXIMIZE" (int 3)))
+
+    ; ---- kernel32: errors, libraries, the console, the process ----
+
+    (directive "foreign" (str "windows.h") (proc "GetLastError" (type "u32")
+        (block)))
+    (directive "foreign" (str "windows.h") (proc "SetLastError" (params (param "code" (type "u32")))
+        (block)))
+    (directive "foreign" (str "windows.h") (proc "GetModuleHandleA" (params (param "name" (type "cstring"))) (type "HMODULE")
+        (block)))
+    (directive "foreign" (str "windows.h") (proc "LoadLibraryA" (params (param "name" (type "cstring"))) (type "HMODULE")
+        (block)))
+    (directive "foreign" (str "windows.h") (proc "FreeLibrary" (params (param "module" (type "HMODULE"))) (type "bool")
+        (block)))
+    (directive "foreign" (str "windows.h") (proc "GetProcAddress" (params (param "module" (type "HMODULE")) (param "name" (type "cstring"))) (type "rawptr")
+        (block)))
+    (directive "foreign" (str "windows.h") (proc "OutputDebugStringA" (params (param "text" (type "cstring")))
+        (block)))
+    (directive "foreign" (str "windows.h") (proc "GetCurrentProcessId" (type "u32")
+        (block)))
+    (directive "foreign" (str "windows.h") (proc "GetCurrentThreadId" (type "u32")
+        (block)))
+    (directive "foreign" (str "windows.h") (proc "ExitProcess" (params (param "code" (type "u32")))
+        (block)))
+    (directive "foreign" (str "windows.h") (proc "GetStdHandle" (params (param "which" (type "i32"))) (type "HANDLE")
+        (block)))
+    (directive "foreign" (str "windows.h") (proc "WriteFile" (params (param "file" (type "HANDLE")) (param "buffer" (type "rawptr")) (param "count" (type "u32")) (param "written" (pointer (type "u32"))) (param "overlapped" (type "rawptr"))) (type "bool")
+        (block)))
+    (directive "foreign" (str "windows.h") (proc "SetConsoleTitleA" (params (param "title" (type "cstring"))) (type "bool")
+        (block)))
+    (directive "foreign" (str "windows.h") (proc "GetEnvironmentVariableA" (params (param "name" (type "cstring")) (param "buffer" (pointer (type "u8"))) (param "size" (type "u32"))) (type "u32")
+        (block)))
+
+    (directive "foreign" (str "windows.h") (const "STD_INPUT_HANDLE" (neg (int 10))))
+    (directive "foreign" (str "windows.h") (const "STD_OUTPUT_HANDLE" (neg (int 11))))
+    (directive "foreign" (str "windows.h") (const "STD_ERROR_HANDLE" (neg (int 12)))))

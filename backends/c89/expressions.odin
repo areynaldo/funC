@@ -57,6 +57,12 @@ plain_value :: proc(generator: ^Generator, expression: lang.Node_Id, bare: bool)
 	case .StringLiteral:
 		if lang.underlying_kind(tree, type) == .CString do return temporary(generator, "\"%s\"", text)
 		return temporary(generator, "%s(\"%s\", %dL)", string_helper(generator), text, c_escaped_length(text))
+	case .Tuple:
+		// `return a, b`: the results in the struct the procedure gives back, built by a generated function
+		parts := make([dynamic]string, generator.temporary)
+		append(&parts, value(generator, first, true), value(generator, lang.Node_Id(node.slots[1]), true))
+		for each in lang.list_items(tree, node.slots[2]) do append(&parts, value(generator, each, true))
+		return temporary(generator, "%s(%s)", tuple_helper(generator, type), strings.join(parts[:], ", ", generator.temporary))
 	case .IntegerLiteral:
 		return number_literal(generator, text, type, false)
 	case .FloatLiteral:

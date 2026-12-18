@@ -22,6 +22,8 @@ member = name [' = ' value]
 bit_set = name ' :: bit_set[' element ']'
 distinct = name ' :: distinct ' base
 assign = target ' = ' value
+multi_assign = targets*', ' ' = ' value
+multi_var = names*', ' ' := ' value
 add_assign = target ' += ' value
 sub_assign = target ' -= ' value
 mul_assign = target ' *= ' value
@@ -36,6 +38,8 @@ slice = '[]' element
 dynamic_array = '[dynamic]' element
 pointer = '^' element
 proc_type = 'proc(' parameters*', ' ')' [' -> ' result]
+tuple_type = '(' types*', ' ')'
+tuple = first ', ' second rest+', '
 block  = '{' indent statements*line dedent softline '}'
 directive = '#' name ['(' arguments*', ' ')'] [' ' target]
 no_bounds_check = '#no_bounds_check ' body

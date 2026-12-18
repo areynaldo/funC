@@ -1,0 +1,201 @@
+(file "opengl"
+    ; OpenGL 1.1 for funC: the part every platform's GL library exports directly (opengl32 on Windows, libGL on Linux,
+    ; the OpenGL framework on macOS). Names are the C names. Newer functions (shaders, buffers, framebuffers) are not
+    ; exported by the library: a program asks the context for each one (`SDL_GL_GetProcAddress`, wglGetProcAddress).
+    ; That needs procedure values, which funC has no way to call yet, so the loader and `vendor:opengl` growing past 1.1
+    ; are waiting on callbacks (see TODO.md).
+    ;
+    ; Link flags go in the project, because they differ per platform:
+    ;     Windows:  flags = -lopengl32
+    ;     Linux:    flags = -lGL
+    ; The header is GL/gl.h. mingw's (and zig's) pulls in what it needs on Windows; the Windows SDK's wants <windows.h>
+    ; before it, so import vendor:win32 first there.
+
+    ; ---- state and frame ----
+
+    (directive "foreign" (str "GL/gl.h") (proc "glClear" (params (param "mask" (type "u32")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glClearColor" (params (param "red" (type "f32")) (param "green" (type "f32")) (param "blue" (type "f32")) (param "alpha" (type "f32")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glClearDepth" (params (param "depth" (type "f64")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glViewport" (params (param "x" (type "i32")) (param "y" (type "i32")) (param "width" (type "i32")) (param "height" (type "i32")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glScissor" (params (param "x" (type "i32")) (param "y" (type "i32")) (param "width" (type "i32")) (param "height" (type "i32")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glEnable" (params (param "capability" (type "u32")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glDisable" (params (param "capability" (type "u32")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glBlendFunc" (params (param "source" (type "u32")) (param "destination" (type "u32")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glDepthFunc" (params (param "function" (type "u32")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glDepthMask" (params (param "enabled" (type "bool")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glCullFace" (params (param "mode" (type "u32")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glFrontFace" (params (param "mode" (type "u32")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glLineWidth" (params (param "width" (type "f32")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glPointSize" (params (param "size" (type "f32")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glFlush"
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glFinish"
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glGetError" (type "u32")
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glGetString" (params (param "name" (type "u32"))) (type "cstring")
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glGetIntegerv" (params (param "name" (type "u32")) (param "values" (pointer (type "i32"))))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glReadPixels" (params (param "x" (type "i32")) (param "y" (type "i32")) (param "width" (type "i32")) (param "height" (type "i32")) (param "format" (type "u32")) (param "type" (type "u32")) (param "pixels" (type "rawptr")))
+        (block)))
+
+    ; ---- immediate mode and the fixed pipeline ----
+
+    (directive "foreign" (str "GL/gl.h") (proc "glBegin" (params (param "mode" (type "u32")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glEnd"
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glVertex2f" (params (param "x" (type "f32")) (param "y" (type "f32")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glVertex3f" (params (param "x" (type "f32")) (param "y" (type "f32")) (param "z" (type "f32")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glColor3f" (params (param "red" (type "f32")) (param "green" (type "f32")) (param "blue" (type "f32")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glColor4f" (params (param "red" (type "f32")) (param "green" (type "f32")) (param "blue" (type "f32")) (param "alpha" (type "f32")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glColor4ub" (params (param "red" (type "u8")) (param "green" (type "u8")) (param "blue" (type "u8")) (param "alpha" (type "u8")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glTexCoord2f" (params (param "s" (type "f32")) (param "t" (type "f32")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glNormal3f" (params (param "x" (type "f32")) (param "y" (type "f32")) (param "z" (type "f32")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glMatrixMode" (params (param "mode" (type "u32")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glLoadIdentity"
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glLoadMatrixf" (params (param "matrix" (pointer (type "f32"))))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glMultMatrixf" (params (param "matrix" (pointer (type "f32"))))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glPushMatrix"
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glPopMatrix"
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glTranslatef" (params (param "x" (type "f32")) (param "y" (type "f32")) (param "z" (type "f32")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glRotatef" (params (param "angle" (type "f32")) (param "x" (type "f32")) (param "y" (type "f32")) (param "z" (type "f32")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glScalef" (params (param "x" (type "f32")) (param "y" (type "f32")) (param "z" (type "f32")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glOrtho" (params (param "left" (type "f64")) (param "right" (type "f64")) (param "bottom" (type "f64")) (param "top" (type "f64")) (param "near" (type "f64")) (param "far" (type "f64")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glFrustum" (params (param "left" (type "f64")) (param "right" (type "f64")) (param "bottom" (type "f64")) (param "top" (type "f64")) (param "near" (type "f64")) (param "far" (type "f64")))
+        (block)))
+
+    ; ---- vertex arrays ----
+
+    (directive "foreign" (str "GL/gl.h") (proc "glEnableClientState" (params (param "array" (type "u32")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glDisableClientState" (params (param "array" (type "u32")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glVertexPointer" (params (param "size" (type "i32")) (param "type" (type "u32")) (param "stride" (type "i32")) (param "pointer" (type "rawptr")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glColorPointer" (params (param "size" (type "i32")) (param "type" (type "u32")) (param "stride" (type "i32")) (param "pointer" (type "rawptr")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glTexCoordPointer" (params (param "size" (type "i32")) (param "type" (type "u32")) (param "stride" (type "i32")) (param "pointer" (type "rawptr")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glDrawArrays" (params (param "mode" (type "u32")) (param "first" (type "i32")) (param "count" (type "i32")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glDrawElements" (params (param "mode" (type "u32")) (param "count" (type "i32")) (param "type" (type "u32")) (param "indices" (type "rawptr")))
+        (block)))
+
+    ; ---- textures ----
+
+    (directive "foreign" (str "GL/gl.h") (proc "glGenTextures" (params (param "count" (type "i32")) (param "textures" (pointer (type "u32"))))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glDeleteTextures" (params (param "count" (type "i32")) (param "textures" (pointer (type "u32"))))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glBindTexture" (params (param "target" (type "u32")) (param "texture" (type "u32")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glTexParameteri" (params (param "target" (type "u32")) (param "name" (type "u32")) (param "value" (type "i32")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glTexImage2D" (params (param "target" (type "u32")) (param "level" (type "i32")) (param "internal_format" (type "i32")) (param "width" (type "i32")) (param "height" (type "i32")) (param "border" (type "i32")) (param "format" (type "u32")) (param "type" (type "u32")) (param "pixels" (type "rawptr")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glTexSubImage2D" (params (param "target" (type "u32")) (param "level" (type "i32")) (param "x" (type "i32")) (param "y" (type "i32")) (param "width" (type "i32")) (param "height" (type "i32")) (param "format" (type "u32")) (param "type" (type "u32")) (param "pixels" (type "rawptr")))
+        (block)))
+    (directive "foreign" (str "GL/gl.h") (proc "glPixelStorei" (params (param "name" (type "u32")) (param "value" (type "i32")))
+        (block)))
+
+    ; ---- constants: the values GL/gl.h gives them ----
+
+    (directive "foreign" (str "GL/gl.h") (const "GL_FALSE" (int 0)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_TRUE" (int 1)))
+
+    (directive "foreign" (str "GL/gl.h") (const "GL_POINTS" (int 0x0000)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_LINES" (int 0x0001)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_LINE_LOOP" (int 0x0002)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_LINE_STRIP" (int 0x0003)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_TRIANGLES" (int 0x0004)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_TRIANGLE_STRIP" (int 0x0005)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_TRIANGLE_FAN" (int 0x0006)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_QUADS" (int 0x0007)))
+
+    (directive "foreign" (str "GL/gl.h") (const "GL_DEPTH_BUFFER_BIT" (int 0x00000100)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_STENCIL_BUFFER_BIT" (int 0x00000400)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_COLOR_BUFFER_BIT" (int 0x00004000)))
+
+    (directive "foreign" (str "GL/gl.h") (const "GL_CULL_FACE" (int 0x0B44)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_DEPTH_TEST" (int 0x0B71)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_BLEND" (int 0x0BE2)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_SCISSOR_TEST" (int 0x0C11)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_TEXTURE_2D" (int 0x0DE1)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_LIGHTING" (int 0x0B50)))
+
+    (directive "foreign" (str "GL/gl.h") (const "GL_SRC_ALPHA" (int 0x0302)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_ONE_MINUS_SRC_ALPHA" (int 0x0303)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_LESS" (int 0x0201)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_LEQUAL" (int 0x0203)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_BACK" (int 0x0405)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_FRONT" (int 0x0404)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_CW" (int 0x0900)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_CCW" (int 0x0901)))
+
+    (directive "foreign" (str "GL/gl.h") (const "GL_MODELVIEW" (int 0x1700)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_PROJECTION" (int 0x1701)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_TEXTURE" (int 0x1702)))
+
+    (directive "foreign" (str "GL/gl.h") (const "GL_VERTEX_ARRAY" (int 0x8074)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_COLOR_ARRAY" (int 0x8076)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_TEXTURE_COORD_ARRAY" (int 0x8078)))
+
+    (directive "foreign" (str "GL/gl.h") (const "GL_BYTE" (int 0x1400)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_UNSIGNED_BYTE" (int 0x1401)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_SHORT" (int 0x1402)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_UNSIGNED_SHORT" (int 0x1403)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_INT" (int 0x1404)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_UNSIGNED_INT" (int 0x1405)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_FLOAT" (int 0x1406)))
+
+    (directive "foreign" (str "GL/gl.h") (const "GL_RGB" (int 0x1907)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_RGBA" (int 0x1908)))
+
+    (directive "foreign" (str "GL/gl.h") (const "GL_TEXTURE_MAG_FILTER" (int 0x2800)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_TEXTURE_MIN_FILTER" (int 0x2801)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_TEXTURE_WRAP_S" (int 0x2802)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_TEXTURE_WRAP_T" (int 0x2803)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_NEAREST" (int 0x2600)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_LINEAR" (int 0x2601)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_REPEAT" (int 0x2901)))
+
+    (directive "foreign" (str "GL/gl.h") (const "GL_UNPACK_ALIGNMENT" (int 0x0CF5)))
+
+    (directive "foreign" (str "GL/gl.h") (const "GL_NO_ERROR" (int 0)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_VENDOR" (int 0x1F00)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_RENDERER" (int 0x1F01)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_VERSION" (int 0x1F02)))
+    (directive "foreign" (str "GL/gl.h") (const "GL_EXTENSIONS" (int 0x1F03))))

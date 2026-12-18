@@ -37,7 +37,7 @@ c_type :: proc(generator: ^Generator, type: lang.Type) -> string {
 	#partial switch entry.kind {
 	case .Allocator, .String, .I64, .U64, .I32, .U32:
 		define_type(generator, type)
-	case .Array, .Soa_Array, .Slice, .Dynamic_Array, .Procedure, .Struct, .Union, .Enum:
+	case .Array, .Soa_Array, .Slice, .Dynamic_Array, .Procedure, .Tuple, .Struct, .Union, .Enum:
 		define_type(generator, type)
 		return temporary(generator, "%s ", mangled_name(generator, type))
 	case .Pointer:
@@ -73,6 +73,11 @@ mangled_name :: proc(generator: ^Generator, type: lang.Type) -> string {
 	case .Array:      return temporary(generator, "Array_%d_%s", entry.count, mangled_name(generator, entry.element))
 	case .Soa_Array:  return temporary(generator, "Soa_%d_%s", entry.count, mangled_name(generator, entry.element))
 	case .Slice:      return temporary(generator, "Slice_%s", mangled_name(generator, entry.element))
+	case .Tuple:
+		builder := strings.builder_make(generator.temporary)
+		strings.write_string(&builder, "Tuple")
+		for member in lang.procedure_parameters(tree, type) do fmt.sbprintf(&builder, "_%s", mangled_name(generator, member))
+		return strings.to_string(builder)
 	case .Dynamic_Array: return temporary(generator, "Dynamic_%s", mangled_name(generator, entry.element))
 	case .Pointer:    return temporary(generator, "Pointer_%s", mangled_name(generator, entry.element))
 	case .Procedure:
@@ -94,7 +99,7 @@ define_type :: proc(generator: ^Generator, type: lang.Type) {
 	tree := generator.tree
 	entry := tree.type_entries[type]
 	#partial switch entry.kind {
-	case .Array, .Soa_Array, .Slice, .Dynamic_Array, .Procedure, .Struct, .Union, .Enum, .Allocator, .String, .I64, .U64, .I32, .U32:
+	case .Array, .Soa_Array, .Slice, .Dynamic_Array, .Procedure, .Tuple, .Struct, .Union, .Enum, .Allocator, .String, .I64, .U64, .I32, .U32:
 	case:
 		return
 	}
@@ -138,6 +143,11 @@ define_type :: proc(generator: ^Generator, type: lang.Type) {
 		for parameter in lang.procedure_parameters(tree, type) do append(&parameters, c_type_name(generator, parameter))
 		if len(parameters) == 0 do append(&parameters, "void")
 		fmt.sbprintf(out, "typedef %s(*%s)(%s);\n", c_type(generator, entry.element), name, strings.join(parameters[:], ", ", generator.temporary))
+	case .Tuple:
+		// a struct of the results, in order: f0, f1, ...
+		body := strings.builder_make(generator.temporary)
+		for member, index in lang.procedure_parameters(tree, type) do fmt.sbprintf(&body, " %sf%d;", c_type(generator, member), index)
+		fmt.sbprintf(out, "typedef struct {{%s }} %s;\n", strings.to_string(body), name)
 	case .Struct:
 		if .Foreign in tree.nodes[entry.declaration].flags do return // the header has it
 		// what a field holds is defined before the struct, so ask for the types first
@@ -626,4 +636,19 @@ print_64_helper :: proc(generator: ^Generator, signed: bool) -> string {
     }
 }
 `)
+}
+
+// `funC_make_Tuple_long_bool(a, b)`: the struct of a procedure's results, filled in
+tuple_helper :: proc(generator: ^Generator, type: lang.Type) -> string {
+	name := mangled_name(generator, type)
+	function := temporary(generator, "funC_make_%s", name)
+	if generator.defined_helpers[function] do return function
+	parameters := make([dynamic]string, generator.temporary)
+	body := strings.builder_make(generator.temporary)
+	for member, index in lang.procedure_parameters(generator.tree, type) {
+		append(&parameters, temporary(generator, "%sresult%d", c_type(generator, member), index))
+		fmt.sbprintf(&body, "    made.f%d = result%d;\n", index, index)
+	}
+	text := temporary(generator, "static %s %s(%s)\n{{\n    %s made;\n%s    return made;\n}}\n", c_type_name(generator, type), function, strings.join(parameters[:], ", ", generator.temporary), c_type_name(generator, type), strings.to_string(body))
+	return helper(generator, function, text)
 }

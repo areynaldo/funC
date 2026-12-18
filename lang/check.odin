@@ -274,6 +274,10 @@ resolve_type :: proc(checker: ^Checker, type_node: Node_Id) -> Type {
 		result := TYPE_NONE
 		if node.slots[1] != 0 do result = resolve_type(checker, Node_Id(node.slots[1]))
 		type = procedure_type(tree, parameters, result)
+	case .TupleType:
+		members := make([]Type, len(list_items(tree, node.slots[0])), checker.temporary)
+		for member, index in list_items(tree, node.slots[0]) do members[index] = resolve_type(checker, member)
+		type = tuple_type(tree, members)
 	}
 	tree.types[type_node] = type
 	return type
@@ -457,6 +461,10 @@ check_variable :: proc(checker: ^Checker, scope_start: int, declaration: Node_Id
 		}
 	} else {
 		type = check_value(checker, Node_Id(node.slots[0]))
+		if type_kind(tree, type) == .Tuple {
+			type_error(checker, Node_Id(node.slots[0]), "this gives %d values: write a name for each, like `a, b := ...`", len(procedure_parameters(tree, type)))
+			type = TYPE_INVALID
+		}
 		if type == TYPE_NIL {
 			type_error(checker, Node_Id(node.slots[0]), "`nil` has no type of its own: write the type, like `p: ^int`")
 			type = TYPE_INVALID
@@ -559,6 +567,10 @@ check_statement :: proc(checker: ^Checker, scope_start: int, statement: Node_Id)
 		if second != 0 do check_statement(checker, scope_start, second)
 	case .VariableDeclaration, .TypedVariable:
 		check_variable(checker, scope_start, statement)
+	case .MultiVariable:
+		check_multi_variable(checker, scope_start, statement)
+	case .MultiAssignment:
+		check_multi_assignment(checker, statement)
 	case .NoBoundsCheck:
 		check_block(checker, first)
 	case .Assignment:
@@ -793,6 +805,8 @@ check_return :: proc(checker: ^Checker, statement: Node_Id) {
 	value := Node_Id(tree.nodes[statement].slots[0])
 	name := atom_text(tree, tree.nodes[checker.procedure].atom)
 	switch {
+	case value != 0 && tree.nodes[value].kind == .Tuple:
+		check_returned_values(checker, statement, value, name)
 	case value != 0 && checker.result == TYPE_NONE:
 		check_value(checker, value)
 		diagnostic := type_error(checker, value, "`%s` doesn't return a value", name)
@@ -806,6 +820,85 @@ check_return :: proc(checker: ^Checker, statement: Node_Id) {
 		}
 	case checker.result != TYPE_NONE && checker.result != TYPE_INVALID:
 		type_error(checker, statement, "`%s` must return %s", name, phrase(checker, checker.result)).label = note(checker, "returns nothing, expected %s", phrase(checker, checker.result))
+	}
+}
+
+// `return a, b`: one value for each result of the procedure
+check_returned_values :: proc(checker: ^Checker, statement, value: Node_Id, name: string) {
+	tree := checker.tree
+	values := make([dynamic]Node_Id, checker.temporary)
+	append(&values, Node_Id(tree.nodes[value].slots[0]), Node_Id(tree.nodes[value].slots[1]))
+	append(&values, ..list_items(tree, tree.nodes[value].slots[2]))
+	if type_kind(tree, checker.result) != .Tuple {
+		for each in values do check_value(checker, each)
+		if checker.result != TYPE_INVALID {
+			type_error(checker, value, "`%s` returns %s, not %d values", name, phrase(checker, checker.result), len(values)).help = note(checker, "give `%s` a result like `-> (int, bool)`", name)
+		}
+		return
+	}
+	wanted := procedure_parameters(tree, checker.result)
+	if len(wanted) != len(values) {
+		for each in values do check_value(checker, each)
+		type_error(checker, value, "`%s` returns %d values, this gives %d", name, len(wanted), len(values))
+		return
+	}
+	for each, index in values {
+		have := check_value(checker, each, wanted[index])
+		if !assignable(checker, wanted[index], each, have) {
+			mismatch := type_error(checker, each, "mismatched types")
+			mismatch.label = mismatch_label(checker, wanted[index], have)
+			mismatch.help = note(checker, "result %d of `%s` is %s", index + 1, name, phrase(checker, wanted[index]))
+		}
+	}
+	tree.types[value] = checker.result
+}
+
+// the value of `a, b := f()` or `a, b = f()`: a call that gives as many values as there are names
+check_tuple_source :: proc(checker: ^Checker, value: Node_Id, count: int) -> []Type {
+	tree := checker.tree
+	have := check_value(checker, value)
+	if have == TYPE_INVALID do return nil
+	if type_kind(tree, have) != .Tuple {
+		type_error(checker, value, "this gives %s, and %d names are waiting for values", phrase(checker, have), count)
+		return nil
+	}
+	members := procedure_parameters(tree, have)
+	if len(members) != count {
+		type_error(checker, value, "this gives %d values, and there are %d names for them", len(members), count)
+		return nil
+	}
+	return members
+}
+
+// `a, b := f()`; a name that is `_` takes its value and drops it
+check_multi_variable :: proc(checker: ^Checker, scope_start: int, statement: Node_Id) {
+	tree := checker.tree
+	names := list_items(tree, tree.nodes[statement].slots[0])
+	members := check_tuple_source(checker, Node_Id(tree.nodes[statement].slots[1]), len(names))
+	for name, index in names {
+		type := members != nil ? members[index] : TYPE_INVALID
+		tree.types[name] = type
+		text := atom_text(tree, tree.nodes[name].atom)
+		if text != "_" do declare(checker, scope_start, text, .Variable, name, type)
+	}
+}
+
+// `a, b = f()`: each place takes its value
+check_multi_assignment :: proc(checker: ^Checker, statement: Node_Id) {
+	tree := checker.tree
+	targets := list_items(tree, tree.nodes[statement].slots[0])
+	members := check_tuple_source(checker, Node_Id(tree.nodes[statement].slots[1]), len(targets))
+	for target, index in targets {
+		if tree.nodes[target].kind == .Identifier && atom_text(tree, tree.nodes[target].atom) == "_" {
+			tree.types[target] = members != nil ? members[index] : TYPE_INVALID
+			continue
+		}
+		want := check_target(checker, target)
+		if members != nil && !compatible(want, members[index]) {
+			mismatch := type_error(checker, target, "mismatched types")
+			mismatch.label = mismatch_label(checker, want, members[index])
+			mismatch.help = note(checker, "%s is %s", describe_place(checker, target), phrase(checker, want))
+		}
 	}
 }
 

@@ -46,6 +46,10 @@ case   = 'case' [' ' values*', '] ':' indent body*line dedent
 break  = 'break'
 continue = 'continue'
 defer  = 'defer ' statement
+tuple_type = '(' types*', ' ')'
+tuple = first ', ' second rest+', '
+multi_var = names*', ' ' := ' value
+multi_assign = targets*', ' ' = ' value
 return = 'return' [' ' value]
 call   = function '(' arguments*', ' ')'
 select = base '.' name

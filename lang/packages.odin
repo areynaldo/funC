@@ -1,4 +1,4 @@
-// Packages written in funC: `import "vendor:raylib"` brings in the declarations of raylib.fodin
+// Packages written in funC: `import "vendor:raylib"` brings in the declarations of raylib.func
 // (or raylib in any view: .frs, .fpy, ...). They are ordinary funC: `#foreign` declarations that say
 // what a C library has, `#link` lines that say what to link, and procedures of their own. A binding
 // is written once, in whichever view its author likes, and used from every view.
