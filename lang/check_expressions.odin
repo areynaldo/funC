@@ -116,6 +116,10 @@ expression_type :: proc(checker: ^Checker, expression: Node_Id, hint: Type) -> T
 		return slice_type(checker, expression)
 	case .CompositeLiteral:
 		return literal_type(checker, expression)
+	case .OrReturn:
+		return check_or_return(checker, expression)
+	case .ProcedureLiteral:
+		return check_procedure_literal(checker, expression)
 	case .Dereference:
 		pointer := check_value(checker, operand)
 		if underlying_kind(tree, pointer) == .Pointer do return type_element(tree, underlying(tree, pointer))
@@ -577,10 +581,7 @@ check_conversion :: proc(checker: ^Checker, call: Node_Id, target: Type) -> Type
 		return target
 	}
 	have := check_value(checker, arguments[0])
-	from, to := underlying_kind(tree, have), underlying_kind(tree, target)
-	allowed := have == target || underlying(tree, have) == underlying(tree, target) ||
-		(is_numeric(from) && is_numeric(to)) || (from == .Enum && is_integer(to)) || (is_integer(from) && to == .Enum) || (from == .RawPtr && to == .Pointer) || (from == .Pointer && to == .RawPtr) || have == TYPE_INVALID
-	if !allowed do type_error(checker, arguments[0], "can't convert %s to %s", phrase(checker, have), phrase(checker, target))
+	if !conversion_allowed(tree, have, target) do type_error(checker, arguments[0], "can't convert %s to %s", phrase(checker, have), phrase(checker, target))
 	tree.calls[call] = {.Conversion, 0}
 	return target
 }
@@ -649,6 +650,13 @@ check_builtin :: proc(checker: ^Checker, call: Node_Id, name: string) -> Type {
 			}
 		}
 		return name == "pop" ? element : TYPE_NONE
+	}
+	if name == "cast" {
+		// `cast(^i32, p)`: the conversion `T(x)` for a type that is not a name
+		target := resolve_type_argument(checker, first)
+		have := check_value(checker, arguments[1])
+		if !conversion_allowed(tree, have, target) do type_error(checker, arguments[1], "can't convert %s to %s", phrase(checker, have), phrase(checker, target))
+		return target
 	}
 	if name == "expect" {
 		expect_bool(checker, first, "what `expect` checks")
@@ -739,4 +747,83 @@ selector_name :: proc(tree: ^Tree, selector: Node_Id) -> string {
 	node := tree.nodes[selector]
 	// it ends up in a diagnostic, which lives in the tree
 	return strings.concatenate({callee_name(tree, Node_Id(node.slots[0])), ".", atom_text(tree, node.atom)}, tree_allocator(tree))
+}
+
+// `a, b := f() or_return`: when the last result of `f()` is false (or nil, or zero), the procedure returns that
+// last result with the others zeroed, and otherwise the expression is what came before it. The procedure
+// must end in the same type
+check_or_return :: proc(checker: ^Checker, expression: Node_Id) -> Type {
+	tree := checker.tree
+	operand := Node_Id(tree.nodes[expression].slots[0])
+	if checker.or_return_allowed != expression {
+		type_error(checker, expression, "`or_return` goes on the whole right side of a statement, like `x := f() or_return`")
+	}
+	have := check_expression(checker, operand)
+	if have == TYPE_INVALID do return TYPE_INVALID
+	parts := type_kind(tree, have) == .Tuple ? procedure_parameters(tree, have) : []Type{have}
+	last := parts[len(parts) - 1]
+	#partial switch underlying_kind(tree, last) {
+	case .Bool, .Enum, .Pointer:
+	case:
+		type_error(checker, operand, "`or_return` needs a last result that is a bool, an enum or a pointer, not %s", phrase(checker, last))
+		return TYPE_INVALID
+	}
+	switch {
+	case checker.result == TYPE_NONE:
+		type_error(checker, expression, "`or_return` returns from `%s`, which has no result to return", atom_text(tree, tree.nodes[checker.procedure].atom))
+	case checker.result != TYPE_INVALID:
+		ends := type_kind(tree, checker.result) == .Tuple ? procedure_parameters(tree, checker.result) : []Type{checker.result}
+		if ends[len(ends) - 1] != last {
+			type_error(checker, expression, "`or_return` hands back %s, and `%s` ends in %s", phrase(checker, last), atom_text(tree, tree.nodes[checker.procedure].atom), phrase(checker, ends[len(ends) - 1]))
+		}
+	}
+	rest := parts[:len(parts) - 1]
+	switch len(rest) {
+	case 0: return TYPE_NONE
+	case 1: return rest[0]
+	}
+	return tuple_type(tree, rest)
+}
+
+// `proc(a: int) -> int { ... }` as a value. It is a procedure like any other, so it sees the file's names and
+// its own parameters, not the variables around it: C has no closures, and Odin has none either
+check_procedure_literal :: proc(checker: ^Checker, literal: Node_Id) -> Type {
+	tree := checker.tree
+	node := tree.nodes[literal]
+	parameters := list_items(tree, node.slots[0])
+	types := make([]Type, len(parameters), checker.temporary)
+	for parameter, index in parameters {
+		types[index] = resolve_type(checker, Node_Id(tree.nodes[parameter].slots[0]))
+		tree.types[parameter] = types[index]
+	}
+	result := node.slots[2] != 0 ? resolve_type(checker, Node_Id(node.slots[2])) : TYPE_NONE
+
+	outer_symbols := checker.symbols
+	outer_procedure, outer_result, outer_loops, outer_breakables := checker.procedure, checker.result, checker.loops, checker.breakables
+	outer_allowed := checker.or_return_allowed
+	checker.symbols = make([dynamic]Symbol, 0, 64, checker.temporary)
+	append(&checker.symbols, ..outer_symbols[:min(checker.file_symbols, len(outer_symbols))])
+	scope_start := len(checker.symbols)
+	checker.procedure, checker.result = literal, result
+	checker.loops, checker.breakables = 0, 0
+	for parameter, index in parameters {
+		declare(checker, scope_start, atom_text(tree, tree.nodes[parameter].atom), .Variable, parameter, types[index])
+	}
+	body := Node_Id(node.slots[1])
+	check_block(checker, body)
+	if result != TYPE_NONE && result != TYPE_INVALID && !block_returns(tree, body) {
+		type_error(checker, Node_Id(node.slots[2]), "this procedure must return %s on every path", phrase(checker, result))
+	}
+	checker.symbols = outer_symbols
+	checker.procedure, checker.result, checker.loops, checker.breakables = outer_procedure, outer_result, outer_loops, outer_breakables
+	checker.or_return_allowed = outer_allowed
+	return procedure_type(tree, types, result)
+}
+
+// what a conversion may turn one type into: numbers into numbers, enums and integers, and pointers and `rawptr`
+conversion_allowed :: proc(tree: ^Tree, have, target: Type) -> bool {
+	from, to := underlying_kind(tree, have), underlying_kind(tree, target)
+	return have == target || underlying(tree, have) == underlying(tree, target) ||
+		(is_numeric(from) && is_numeric(to)) || (from == .Enum && is_integer(to)) || (is_integer(from) && to == .Enum) ||
+		(from == .RawPtr && to == .Pointer) || (from == .Pointer && to == .RawPtr) || (from == .Pointer && to == .Pointer) || have == TYPE_INVALID || target == TYPE_INVALID
 }

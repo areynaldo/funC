@@ -55,7 +55,7 @@ BUILTINS := [?]Builtin {
 	{"reserve", 2, 2, true}, {"resize", 2, 2, true}, {"inject_at", 3, 3, true},
 	{"ordered_remove", 2, 2, true}, {"unordered_remove", 2, 2, true},
 	{"incl", 2, 2, false}, {"excl", 2, 2, false},
-	{"expect", 1, 2, false}, {"expect_equal", 2, 2, false},
+	{"cast", 2, 2, false}, {"expect", 1, 2, false}, {"expect_equal", 2, 2, false},
 	{"heap_allocator", 0, 0, false}, {"arena_allocator", 1, 1, false}, {"arena_reset", 1, 1, false}, {"arena_destroy", 1, 1, false},
 }
 
@@ -89,6 +89,7 @@ Checker :: struct {
 	result:       Type, // what it returns, None if nothing
 	loops:        int, // how many loops and switches enclose the statement being checked
 	breakables:   int,
+	or_return_allowed: Node_Id, // the one `or_return` the statement being checked may hold: the whole of its right side
 	file_symbols: int, // how many symbols are the file's own: what an instantiated procedure sees
 }
 
@@ -561,6 +562,11 @@ check_statement :: proc(checker: ^Checker, scope_start: int, statement: Node_Id)
 	tree := checker.tree
 	node := tree.nodes[statement]
 	first, second := Node_Id(node.slots[0]), Node_Id(node.slots[1])
+	checker.or_return_allowed = 0
+	#partial switch node.kind {
+	case .VariableDeclaration, .ExpressionStatement: if tree.nodes[first].kind == .OrReturn do checker.or_return_allowed = first
+	case .TypedVariable, .Assignment, .MultiVariable, .MultiAssignment: if second != 0 && tree.nodes[second].kind == .OrReturn do checker.or_return_allowed = second
+	}
 	#partial switch node.kind {
 	case .Directive:
 		check_directive(checker, statement)
@@ -608,7 +614,7 @@ check_statement :: proc(checker: ^Checker, scope_start: int, statement: Node_Id)
 	case .ExpressionStatement:
 		check_expression(checker, first)
 		// a value nobody uses: C would warn about it, and it is nearly always a typing mistake
-		if tree.nodes[first].kind != .FunctionCall || (int(first) < len(tree.calls) && tree.calls[first].kind == .Conversion) {
+		if (tree.nodes[first].kind != .FunctionCall && tree.nodes[first].kind != .OrReturn) || (int(first) < len(tree.calls) && tree.calls[first].kind == .Conversion) {
 			type_error(checker, first, "this value is not used: a statement is a call, an assignment or a control statement")
 		}
 	}

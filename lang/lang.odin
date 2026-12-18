@@ -71,11 +71,13 @@ Node_Kind :: enum u8 {
 	Return,
 	ExpressionStatement,
 	Tuple, // `x, y` after `return`: the values of a procedure with several results. Before every expression: `x` alone is a prefix of it
+	ProcedureLiteral, // `proc(a: int) -> int { ... }` as a value: a procedure with no name that sees only the file's names. Before ProcedureType, which is its start
 	FunctionCall,
 	Selector,
 	Index,
 	SliceExpression,
 	Dereference,
+	OrReturn, // `f() or_return`: the procedure returns when the last result of `f()` is false or nil
 	Or,
 	And,
 	Equal,
@@ -275,7 +277,7 @@ BINARY :: bit_set[Node_Kind] {
 }
 UNARY :: bit_set[Node_Kind]{.Negate, .Not, .BitNot, .AddressOf}
 EXPRESSION :: BINARY + UNARY + bit_set[Node_Kind] {
-	.FunctionCall, .Selector, .Index, .SliceExpression, .Dereference, .CompositeLiteral,
+	.ProcedureLiteral, .FunctionCall, .Selector, .Index, .SliceExpression, .Dereference, .OrReturn, .CompositeLiteral,
 	.CallerName, .Identifier, .StringLiteral, .FloatLiteral, .IntegerLiteral,
 }
 TYPE :: bit_set[Node_Kind]{.Type, .PolymorphicType, .ArrayType, .SoaArrayType, .SliceType, .DynamicArrayType, .PointerType, .ProcedureType, .TupleType}
@@ -297,7 +299,7 @@ DECLARATION :: bit_set[Node_Kind] {
 	.EnumDeclaration, .BitSetDeclaration, .DistinctDeclaration, .FunctionDeclaration, .AliasDeclaration, .ConstantDeclaration,
 }
 // the kinds that are one word or delimited on both sides: they never need the group around them
-PRIMARY :: bit_set[Node_Kind]{.TupleType, .CompositeLiteral, .CallerName, .Identifier, .StringLiteral, .FloatLiteral, .IntegerLiteral}
+PRIMARY :: bit_set[Node_Kind]{.TupleType, .ProcedureLiteral, .CompositeLiteral, .CallerName, .Identifier, .StringLiteral, .FloatLiteral, .IntegerLiteral}
 // what a literal's braces hold: values, or `name = value` for a struct
 LITERAL_ELEMENT :: EXPRESSION + bit_set[Node_Kind]{.FieldInit}
 // statements whose expressions are followed by a `{`: a name there is not the start of a composite literal
@@ -315,8 +317,8 @@ PRECEDENCE := #partial [Node_Kind]u8 {
 	.Multiply         = 6, .Divide = 6, .Remainder = 6, .BitAnd = 6, .ShiftLeft = 6, .ShiftRight = 6,
 	.Negate           = 7, .Not = 7, .BitNot = 7, .AddressOf = 7,
 	.FunctionCall     = 8,
-	.Selector         = 9, .Index = 9, .SliceExpression = 9, .Dereference = 9,
-	.CompositeLiteral = 10, .CallerName = 10, .Identifier = 10, .StringLiteral = 10, .FloatLiteral = 10, .IntegerLiteral = 10,
+	.Selector         = 9, .Index = 9, .SliceExpression = 9, .Dereference = 9, .OrReturn = 9,
+	.CompositeLiteral = 10, .ProcedureLiteral = 10, .CallerName = 10, .Identifier = 10, .StringLiteral = 10, .FloatLiteral = 10, .IntegerLiteral = 10,
 }
 
 Field_Kind :: enum u8 {
@@ -390,6 +392,8 @@ KIND_NAMES := [Node_Kind]string {
 	.Index               = "index",
 	.SliceExpression     = "slice_of",
 	.Dereference         = "deref",
+	.OrReturn            = "or_return",
+	.ProcedureLiteral    = "proc_literal",
 	.Or                  = "or",
 	.And                 = "and",
 	.Equal               = "eq",
@@ -491,6 +495,12 @@ FIELDS := #partial [Node_Kind][]Field {
 	.Index               = {{"base", .Child, 0, EXPRESSION, false}, {"index", .Child, 1, EXPRESSION, false}},
 	.SliceExpression     = {{"base", .Child, 0, EXPRESSION, false}, {"low", .Child, 1, EXPRESSION, true}, {"high", .Child, 2, EXPRESSION, true}},
 	.Dereference         = {{"operand", .Child, 0, EXPRESSION, false}},
+	.OrReturn            = {{"operand", .Child, 0, EXPRESSION, false}},
+	.ProcedureLiteral    = {
+		{"parameters", .List, 0, {.Parameter}, false},
+		{"result", .Child, 2, TYPE, true},
+		{"body", .Child, 1, {.Block}, false},
+	},
 	.Or                  = LEFT_RIGHT,
 	.And                 = LEFT_RIGHT,
 	.Equal               = LEFT_RIGHT,

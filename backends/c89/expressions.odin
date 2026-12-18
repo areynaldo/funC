@@ -81,6 +81,16 @@ plain_value :: proc(generator: ^Generator, expression: lang.Node_Id, bare: bool)
 		return operation(generator, type, temporary(generator, "~%s", value(generator, first)), bare)
 	case .AddressOf:
 		return temporary(generator, "(&%s)", value(generator, first))
+	case .ProcedureLiteral:
+		return literal_name(generator, expression)
+	case .OrReturn:
+		// its check was written before the statement (or_return_preamble): what's left is the results before the last
+		if lang.type_kind(tree, tree.types[first]) != .Tuple do return "0"
+		count := len(lang.procedure_parameters(tree, tree.types[first]))
+		if count == 2 do return "funC_operand.f0"
+		parts := make([dynamic]string, generator.temporary)
+		for index in 0 ..< count - 1 do append(&parts, temporary(generator, "funC_operand.f%d", index))
+		return temporary(generator, "%s(%s)", tuple_helper(generator, type), strings.join(parts[:], ", ", generator.temporary))
 	case .Dereference:
 		return temporary(generator, "(*%s)", value(generator, first))
 	case .Selector:
@@ -256,7 +266,14 @@ call_value :: proc(generator: ^Generator, call: lang.Node_Id) -> string {
 		return temporary(generator, "((%s)%s)", c_type_name(generator, tree.types[call]), value(generator, arguments[0]))
 	case .Instance, .Procedure:
 		parts := make([dynamic]string, 0, len(arguments), generator.temporary)
-		for argument in arguments do append(&parts, value(generator, argument, true))
+		// a callback handed to C: the header's own function type (`const void *` parameters, `__stdcall`) is not one we can
+		// spell, so the address goes as a plain pointer, which C accepts for a function pointer
+		calls_c := info.kind == .Procedure && info.target != 0 && .Foreign in tree.nodes[info.target].flags
+		for argument in arguments {
+			text := value(generator, argument, true)
+			if calls_c && lang.underlying_kind(tree, tree.types[argument]) == .Procedure do text = temporary(generator, "((void *)%s)", text)
+			append(&parts, text)
+		}
 		name := info.kind == .Instance ? procedure_name(generator, info.target) : value(generator, callee)
 		return temporary(generator, "%s(%s)", name, strings.join(parts[:], ", ", generator.temporary))
 	}
@@ -337,6 +354,8 @@ builtin_value :: proc(generator: ^Generator, call: lang.Node_Id) -> string {
 		return temporary(generator, "%s(%s)", arena_function_helper(generator, "funC_arena_reset", "    arena->used = 0;\n"), value(generator, arguments[0], true))
 	case "arena_destroy":
 		return temporary(generator, "%s(%s)", arena_function_helper(generator, "funC_arena_destroy", "    free(arena->base);\n    free(arena);\n"), value(generator, arguments[0], true))
+	case "cast":
+		return temporary(generator, "((%s)%s)", c_type_name(generator, tree.types[call]), value(generator, arguments[1]))
 	case "expect":
 		text := arguments[0]
 		message := len(arguments) == 2 ? lang.atom_text(tree, tree.nodes[arguments[1]].atom) : c_escaped(generator, source_text(generator, text))

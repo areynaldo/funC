@@ -148,3 +148,19 @@ main :: proc() {
 	testing.expect(t, strings.contains(output, "funC_make_Tuple_i32_bool"), output)
 	testing.expect(t, strings.contains(output, "funC_results.f1"), output)
 }
+
+@(test)
+test_procedure_literals_are_static_functions :: proc(t: ^testing.T) {
+	output := generate_from_odin(t, `package main
+#foreign("stdlib.h") qsort :: proc(base: rawptr, count: u64, size: u64, compare: proc(rawptr, rawptr) -> i32) {}
+
+main :: proc() {
+    numbers := [2]i32{2, 1}
+    qsort(&numbers, 2, 4, proc(a: rawptr, b: rawptr) -> i32 {
+        return cast(^i32, a)^ - cast(^i32, b)^
+    })
+}
+`)
+	testing.expect(t, strings.contains(output, "static funC_i32 funC_literal_0("), output)
+	testing.expect(t, strings.contains(output, "((void *)funC_literal_0)"), output)
+}

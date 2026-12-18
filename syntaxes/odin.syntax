@@ -37,6 +37,7 @@ soa_array = '#soa[' length ']' element
 slice = '[]' element
 dynamic_array = '[dynamic]' element
 pointer = '^' element
+proc_literal = 'proc(' parameters*', ' ')' [' -> ' result] ' ' body
 proc_type = 'proc(' parameters*', ' ')' [' -> ' result]
 tuple_type = '(' types*', ' ')'
 tuple = first ', ' second rest+', '
@@ -61,6 +62,7 @@ select = base '.' name
 index = base '[' index ']'
 slice_of = base '[' [low] ':' [high] ']'
 deref = operand '^'
+or_return = operand ' or_return'
 or     = left ' || ' right
 and    = left ' && ' right
 eq     = left ' == ' right

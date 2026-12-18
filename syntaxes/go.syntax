@@ -90,6 +90,7 @@ bit_set = 'type ' name ' bitset[' element ']'
 poly   = '$' name
 soa_array = 'soa[' length ']' element
 dynamic_array = 'vec[' element ']'
+proc_literal = 'func(' parameters*', ' ')' [' ' result] ' ' body
 proc_type = 'func(' parameters*', ' ')' [' ' result]
 no_bounds_check = 'unchecked ' body
 for_range = 'for ' variable ' := ' from '..<' to ' ' body

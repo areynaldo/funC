@@ -42,6 +42,10 @@ statement :: proc(generator: ^Generator, statement_node: lang.Node_Id, opened: ^
 	tree := generator.tree
 	node := tree.nodes[statement_node]
 	first, second, third := lang.Node_Id(node.slots[0]), lang.Node_Id(node.slots[1]), lang.Node_Id(node.slots[2])
+	if or_node := or_return_in(tree, statement_node); or_node != 0 && generator.or_return_open != or_node {
+		or_return_statement(generator, statement_node, or_node, opened)
+		return
+	}
 	#partial switch node.kind {
 	case .Directive: // checked already; what it's attached to is a statement like any other
 		if second != 0 do statement(generator, second, opened)
@@ -356,4 +360,64 @@ multi_assignment :: proc(generator: ^Generator, statement: lang.Node_Id) {
 	}
 	generator.indentation -= 1
 	line(generator, "}}")
+}
+
+// the `or_return` that is the whole right side of a statement, or 0
+or_return_in :: proc(tree: ^lang.Tree, statement: lang.Node_Id) -> lang.Node_Id {
+	node := tree.nodes[statement]
+	value: lang.Node_Id
+	#partial switch node.kind {
+	case .VariableDeclaration, .ExpressionStatement: value = lang.Node_Id(node.slots[0])
+	case .TypedVariable, .Assignment, .MultiVariable, .MultiAssignment: value = lang.Node_Id(node.slots[1])
+	}
+	return value != 0 && tree.nodes[value].kind == .OrReturn ? value : 0
+}
+
+// `x := f() or_return`: the call is made and its last result looked at in a scope of its own, then the
+// statement is written as usual, reading the other results from there
+or_return_statement :: proc(generator: ^Generator, statement_node, or_node: lang.Node_Id, opened: ^int) {
+	tree := generator.tree
+	operand := lang.Node_Id(tree.nodes[or_node].slots[0])
+	operand_type := tree.types[operand]
+	line(generator, "{{")
+	generator.indentation += 1
+	line(generator, "%sfunC_operand = %s;", c_type(generator, operand_type), value(generator, operand, true))
+	last := "funC_operand"
+	if lang.type_kind(tree, operand_type) == .Tuple do last = temporary(generator, "funC_operand.f%d", len(lang.procedure_parameters(tree, operand_type)) - 1)
+	line(generator, "if (!(%s)) {{", last)
+	generator.indentation += 1
+	if lang.type_kind(tree, generator.result_type) == .Tuple {
+		// the other results are zero, the last is what failed
+		generator.uses_string = true
+		results := lang.procedure_parameters(tree, generator.result_type)
+		line(generator, "%sfunC_failure;", c_type(generator, generator.result_type))
+		line(generator, "memset(&funC_failure, 0, sizeof funC_failure);")
+		line(generator, "funC_failure.f%d = %s;", len(results) - 1, last)
+		emit_defers(generator, 0)
+		line(generator, "return funC_failure;")
+	} else {
+		if len(generator.defers) > 0 {
+			line(generator, "%sfunC_result = %s;", c_type(generator, generator.result_type), last)
+			emit_defers(generator, 0)
+			line(generator, "return funC_result;")
+		} else do line(generator, "return %s;", last)
+	}
+	generator.indentation -= 1
+	line(generator, "}}")
+	if tree.nodes[statement_node].kind == .ExpressionStatement {
+		generator.indentation -= 1
+		line(generator, "}}")
+		return
+	}
+	count := 0
+	generator.or_return_open = or_node
+	statement(generator, statement_node, &count)
+	generator.or_return_open = 0
+	#partial switch tree.nodes[statement_node].kind {
+	case .Assignment, .MultiAssignment:
+		generator.indentation -= 1
+		line(generator, "}}")
+	case:
+		opened^ += 1 + count // the names it declares live to the end of the block, and so does this scope
+	}
 }

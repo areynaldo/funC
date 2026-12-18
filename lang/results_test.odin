@@ -67,3 +67,86 @@ one :: proc() -> int {
 }`)
 	testing.expect_value(t, len(extra), 1)
 }
+
+@(test)
+test_or_return_checks :: proc(t: ^testing.T) {
+	good := messages_of(`package main
+root :: proc(n: int) -> (int, bool) {
+    return n, true
+}
+
+twice :: proc(n: int) -> (int, bool) {
+    a := root(n) or_return
+    root(a) or_return
+    return a, true
+}`)
+	testing.expect_value(t, len(good), 0)
+
+	no_result := messages_of(`package main
+root :: proc(n: int) -> (int, bool) {
+    return n, true
+}
+
+main :: proc() {
+    a := root(1) or_return
+}`)
+	testing.expect(t, len(no_result) >= 1 && strings.contains(no_result[0], "no result"), strings.join(no_result, "; ", context.temp_allocator))
+
+	wrong_end := messages_of(`package main
+root :: proc(n: int) -> (int, bool) {
+    return n, true
+}
+
+other :: proc() -> (int, int) {
+    a := root(1) or_return
+    return a, a
+}`)
+	testing.expect(t, len(wrong_end) >= 1 && strings.contains(wrong_end[0], "ends in"), strings.join(wrong_end, "; ", context.temp_allocator))
+
+	inside := messages_of(`package main
+root :: proc(n: int) -> (int, bool) {
+    return n, true
+}
+
+other :: proc() -> (int, bool) {
+    a := root(1) or_return + 1
+    return a, true
+}`)
+	testing.expect(t, len(inside) >= 1 && strings.contains(inside[0], "whole right side"), strings.join(inside, "; ", context.temp_allocator))
+}
+
+@(test)
+test_procedure_literals_see_only_the_file :: proc(t: ^testing.T) {
+	good := messages_of(`package main
+apply :: proc(f: proc(int) -> int, v: int) -> int {
+    return f(v)
+}
+
+main :: proc() {
+    double := proc(n: int) -> int {
+        return n * 2
+    }
+    apply(double, 2)
+    apply(proc(n: int) -> int {
+        return n + 1
+    }, 2)
+}`)
+	testing.expect_value(t, len(good), 0)
+
+	captured := messages_of(`package main
+main :: proc() {
+    base := 10
+    add := proc(n: int) -> int {
+        return n + base
+    }
+}`)
+	testing.expect(t, len(captured) == 1 && strings.contains(captured[0], "`base` is not defined"), strings.join(captured, "; ", context.temp_allocator))
+
+	missing_return := messages_of(`package main
+main :: proc() {
+    f := proc(n: int) -> int {
+        n = n + 1
+    }
+}`)
+	testing.expect_value(t, len(missing_return), 1)
+}
