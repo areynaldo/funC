@@ -20,6 +20,7 @@ type   = name
 block  = indent statements*line dedent
 expr   = expression
 if     = 'if ' condition ' then' then [newline 'else' otherwise] newline 'end'
+else_if = ' if ' condition ' then' then [newline 'else' otherwise] newline 'end'
 while  = 'while ' condition ' do' body newline 'end'
 no_bounds_check = 'unchecked do' body newline 'end'
 for_range = 'for ' variable ' in ' from ' ..< ' to ' do' body newline 'end'

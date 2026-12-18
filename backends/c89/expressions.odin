@@ -157,6 +157,7 @@ selector_value :: proc(generator: ^Generator, expression: lang.Node_Id) -> strin
 	base := lang.Node_Id(node.slots[0])
 	base_type := tree.types[base]
 	name := c_name(generator, node.atom)
+	if tree.calls[expression].kind == .Member do return c_name(generator, tree.nodes[tree.calls[expression].target].atom)
 	#partial switch lang.underlying_kind(tree, base_type) {
 	case .Enum:
 		return temporary(generator, "%s_%s", mangled_name(generator, base_type), name)
@@ -275,7 +276,7 @@ call_value :: proc(generator: ^Generator, call: lang.Node_Id) -> string {
 	case .Builtin:
 		return builtin_value(generator, call)
 	case .Conversion:
-		return temporary(generator, "((%s)%s)", c_type_name(generator, tree.types[call]), value(generator, arguments[0]))
+		return conversion_text(generator, value(generator, arguments[0]), tree.types[arguments[0]], tree.types[call])
 	case .Instance, .Procedure:
 		parts := make([dynamic]string, 0, len(arguments), generator.temporary)
 		// a callback handed to C: the header's own function type (`const void *` parameters, `__stdcall`) is not one we can
@@ -300,8 +301,25 @@ call_value :: proc(generator: ^Generator, call: lang.Node_Id) -> string {
 		}
 		name := info.kind == .Instance ? procedure_name(generator, info.target) : value(generator, callee)
 		return temporary(generator, "%s(%s)", name, strings.join(parts[:], ", ", generator.temporary))
+	case .Member: // a callee, never a call itself
 	}
 	return "0"
+}
+
+// a value as another type: a cast, except where the bytes are read another way (a string and its bytes)
+conversion_text :: proc(generator: ^Generator, text: string, have, target: lang.Type) -> string {
+	tree := generator.tree
+	from, to := lang.underlying_kind(tree, have), lang.underlying_kind(tree, target)
+	switch {
+	case to == .String && from == .Slice:
+		return temporary(generator, "%s((const char *)%s.data, %s.length)", string_helper(generator), text, text)
+	case to == .String && from == .CString:
+		generator.uses_standard_library = true
+		return temporary(generator, "%s(%s, (long)strlen(%s))", string_helper(generator), text, text)
+	case from == .String && to == .Slice:
+		return temporary(generator, "%s((unsigned char *)%s.data, %s.length, 0L, 0L, 1)", slice_of_helper(generator, lang.underlying(tree, target)), text, text)
+	}
+	return temporary(generator, "((%s)%s)", c_type_name(generator, target), text)
 }
 
 // the allocator argument at `index`, or the heap when there is none
@@ -392,7 +410,7 @@ builtin_value :: proc(generator: ^Generator, call: lang.Node_Id) -> string {
 	case "arena_destroy":
 		return temporary(generator, "%s(%s)", arena_function_helper(generator, "funC_arena_destroy", "    free(arena->base);\n    free(arena);\n"), value(generator, arguments[0], true))
 	case "cast":
-		return temporary(generator, "((%s)%s)", c_type_name(generator, tree.types[call]), value(generator, arguments[1]))
+		return conversion_text(generator, value(generator, arguments[1]), tree.types[arguments[1]], tree.types[call])
 	case "expect":
 		text := arguments[0]
 		message := len(arguments) == 2 ? lang.atom_text(tree, tree.nodes[arguments[1]].atom) : c_escaped(generator, source_text(generator, text))

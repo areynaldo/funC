@@ -55,6 +55,7 @@ pointer = '^' element
 block  = indent statements*line dedent
 expr   = expression
 if     = 'if ' condition ' then' then [newline 'else' otherwise]
+else_if = ' if ' condition ' then' then [newline 'else' otherwise]
 while  = 'while ' condition ' do' body
 no_bounds_check = 'unchecked do' body
 for_range = 'for ' variable ' in ' from ' ..< ' to ' do' body

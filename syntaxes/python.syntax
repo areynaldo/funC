@@ -30,6 +30,7 @@ type   = name
 block  = ':' indent statements*line dedent
 expr   = expression
 if     = 'if ' condition then [newline 'else' otherwise]
+else_if   = ' if ' condition then [newline 'else' otherwise]
 while  = 'while ' condition body
 tuple_type = 'Tuple[' types*', ' ']'
 tuple = first ', ' second rest+', '

@@ -1,0 +1,315 @@
+package strings
+
+// core:strings for funC, written in funC. `import "core:strings"` and then `strings.contains(text, "ab")`:
+// the package's own names carry `strings_` in front, which is how two packages can each have a `contains`.
+// Names and results follow Odin's core:strings. What allocates uses the heap and gives back memory
+// the caller frees with `delete`; a string that is only looked at (`index`, `trim_space`, `split`) points into its argument.
+
+// ---- looking ----
+
+strings_index_byte :: proc(text: string, byte: u8) -> int {
+    for i in 0..<len(text) {
+        if text[i] == byte {
+            return i
+        }
+    }
+    return -1
+}
+
+strings_index :: proc(text: string, needle: string) -> int {
+    if len(needle) == 0 {
+        return 0
+    }
+    last := len(text) - len(needle)
+    for i in 0..=last {
+        if text[i:i + len(needle)] == needle {
+            return i
+        }
+    }
+    return -1
+}
+
+strings_last_index :: proc(text: string, needle: string) -> int {
+    last := len(text) - len(needle)
+    i := last
+    for i >= 0 {
+        if text[i:i + len(needle)] == needle {
+            return i
+        }
+        i -= 1
+    }
+    return -1
+}
+
+strings_contains :: proc(text: string, needle: string) -> bool {
+    return strings_index(text, needle) >= 0
+}
+
+strings_has_prefix :: proc(text: string, prefix: string) -> bool {
+    return len(text) >= len(prefix) && text[:len(prefix)] == prefix
+}
+
+strings_has_suffix :: proc(text: string, suffix: string) -> bool {
+    return len(text) >= len(suffix) && text[len(text) - len(suffix):] == suffix
+}
+
+strings_count :: proc(text: string, needle: string) -> int {
+    if len(needle) == 0 {
+        return strings_rune_count(text) + 1
+    }
+    found := 0
+    rest := text
+    for true {
+        at := strings_index(rest, needle)
+        if at < 0 {
+            return found
+        }
+        found += 1
+        rest = rest[at + len(needle):]
+    }
+    return found
+}
+
+// -1, 0 or 1, by bytes
+strings_compare :: proc(a: string, b: string) -> int {
+    if a == b {
+        return 0
+    }
+    if a < b {
+        return -1
+    }
+    return 1
+}
+
+// ---- cutting (the result points into the argument) ----
+
+strings_is_space :: proc(byte: u8) -> bool {
+    return byte == ' ' || byte == '\t' || byte == '\n' || byte == '\r' || byte == '\v' || byte == '\f'
+}
+
+strings_trim_left_space :: proc(text: string) -> string {
+    start := 0
+    for start < len(text) && strings_is_space(text[start]) {
+        start += 1
+    }
+    return text[start:]
+}
+
+strings_trim_right_space :: proc(text: string) -> string {
+    end := len(text)
+    for end > 0 && strings_is_space(text[end - 1]) {
+        end -= 1
+    }
+    return text[:end]
+}
+
+strings_trim_space :: proc(text: string) -> string {
+    return strings_trim_right_space(strings_trim_left_space(text))
+}
+
+strings_trim_prefix :: proc(text: string, prefix: string) -> string {
+    if strings_has_prefix(text, prefix) {
+        return text[len(prefix):]
+    }
+    return text
+}
+
+strings_trim_suffix :: proc(text: string, suffix: string) -> string {
+    if strings_has_suffix(text, suffix) {
+        return text[:len(text) - len(suffix)]
+    }
+    return text
+}
+
+// the pieces between each `separator`; the slice is new, the pieces point into `text`
+strings_split :: proc(text: string, separator: string) -> []string {
+    pieces := make([dynamic]string)
+    rest := text
+    for true {
+        at := strings_index(rest, separator)
+        if at < 0 || len(separator) == 0 {
+            append(&pieces, rest)
+            break
+        }
+        append(&pieces, rest[:at])
+        rest = rest[at + len(separator):]
+    }
+    return pieces[:]
+}
+
+// ---- making (new memory: `delete` it) ----
+
+strings_clone :: proc(text: string) -> string {
+    bytes := make([]u8, len(text))
+    for i in 0..<len(text) {
+        bytes[i] = text[i]
+    }
+    return string(bytes)
+}
+
+// a C string of `text`, with the zero at the end that C wants
+strings_clone_to_cstring :: proc(text: string) -> cstring {
+    bytes := make([]u8, len(text) + 1)
+    for i in 0..<len(text) {
+        bytes[i] = text[i]
+    }
+    return cstring(&bytes[0])
+}
+
+strings_concatenate :: proc(parts: ..string) -> string {
+    total := 0
+    for part in parts {
+        total += len(part)
+    }
+    bytes := make([]u8, total)
+    at := 0
+    for part in parts {
+        for i in 0..<len(part) {
+            bytes[at + i] = part[i]
+        }
+        at += len(part)
+    }
+    return string(bytes)
+}
+
+strings_join :: proc(parts: []string, separator: string) -> string {
+    total := 0
+    for part in parts {
+        total += len(part)
+    }
+    if len(parts) > 1 {
+        total += len(separator) * (len(parts) - 1)
+    }
+    bytes := make([]u8, total)
+    at := 0
+    for part, index in parts {
+        if index > 0 {
+            for i in 0..<len(separator) {
+                bytes[at + i] = separator[i]
+            }
+            at += len(separator)
+        }
+        for i in 0..<len(part) {
+            bytes[at + i] = part[i]
+        }
+        at += len(part)
+    }
+    return string(bytes)
+}
+
+strings_repeat :: proc(text: string, count: int) -> string {
+    bytes := make([]u8, len(text) * count)
+    for n in 0..<count {
+        for i in 0..<len(text) {
+            bytes[n * len(text) + i] = text[i]
+        }
+    }
+    return string(bytes)
+}
+
+strings_replace_all :: proc(text: string, old: string, new: string) -> string {
+    if len(old) == 0 {
+        return strings_clone(text)
+    }
+    pieces := strings_split(text, old)
+    result := strings_join(pieces, new)
+    delete(pieces)
+    return result
+}
+
+strings_to_upper :: proc(text: string) -> string {
+    bytes := make([]u8, len(text))
+    for i in 0..<len(text) {
+        byte := text[i]
+        if byte >= 'a' && byte <= 'z' {
+            byte -= 32
+        }
+        bytes[i] = byte
+    }
+    return string(bytes)
+}
+
+strings_to_lower :: proc(text: string) -> string {
+    bytes := make([]u8, len(text))
+    for i in 0..<len(text) {
+        byte := text[i]
+        if byte >= 'A' && byte <= 'Z' {
+            byte += 32
+        }
+        bytes[i] = byte
+    }
+    return string(bytes)
+}
+
+// ---- runes (UTF-8) ----
+
+// the rune that starts at `index`, and how many bytes it takes; a byte that is not UTF-8 is the replacement character
+strings_decode_rune :: proc(text: string, index: int) -> (rune, int) {
+    first := int(text[index])
+    size := 1
+    value := first
+    if first >= 240 {
+        size = 4
+        value = first & 7
+    } else if first >= 224 {
+        size = 3
+        value = first & 15
+    } else if first >= 192 {
+        size = 2
+        value = first & 31
+    } else if first >= 128 {
+        return 65533, 1
+    }
+    if index + size > len(text) {
+        return 65533, 1
+    }
+    for i in 1..<size {
+        next := int(text[index + i])
+        if next & 192 != 128 {
+            return 65533, 1
+        }
+        value = value * 64 + (next & 63)
+    }
+    return rune(value), size
+}
+
+strings_rune_count :: proc(text: string) -> int {
+    count := 0
+    at := 0
+    for at < len(text) {
+        _, size := strings_decode_rune(text, at)
+        at += size
+        count += 1
+    }
+    return count
+}
+
+// a string of the one character `value`
+strings_from_rune :: proc(value: rune) -> string {
+    number := int(value)
+    bytes: []u8
+    if number < 128 {
+        bytes = make([]u8, 1)
+        bytes[0] = u8(number)
+    } else if number < 2048 {
+        bytes = make([]u8, 2)
+        bytes[0] = u8(192 + number / 64)
+        bytes[1] = u8(128 + number % 64)
+    } else if number < 65536 {
+        bytes = make([]u8, 3)
+        bytes[0] = u8(224 + number / 4096)
+        bytes[1] = u8(128 + number / 64 % 64)
+        bytes[2] = u8(128 + number % 64)
+    } else {
+        bytes = make([]u8, 4)
+        bytes[0] = u8(240 + number / 262144)
+        bytes[1] = u8(128 + number / 4096 % 64)
+        bytes[2] = u8(128 + number / 64 % 64)
+        bytes[3] = u8(128 + number % 64)
+    }
+    return string(bytes)
+}
+
+strings_from_cstring :: proc(text: cstring) -> string {
+    return string(text)
+}

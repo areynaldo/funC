@@ -290,6 +290,11 @@ selector_type :: proc(checker: ^Checker, selector: Node_Id) -> Type {
 		if symbol, found := lookup(checker, atom_text(tree, base_node.atom)); found {
 			#partial switch symbol.kind {
 			case .Package:
+				if declaration, found := file_member(checker, selector, symbol); found {
+					tree.calls[selector] = {.Member, declaration.node}
+					if declaration.kind == .Procedure do return procedure_value_type(checker, declaration.node)
+					return declaration.type
+				}
 				if member, ok := package_member(checker, selector, symbol); ok && member != nil {
 					report(checker, .Not_A_Value, selector, selector_name(tree, selector), "a procedure")
 				}
@@ -490,6 +495,10 @@ check_call :: proc(checker: ^Checker, call: Node_Id) -> Type {
 	} else if callee_node.kind == .Selector {
 		if base := tree.nodes[callee_node.slots[0]]; base.kind == .Identifier {
 			if symbol, found := lookup(checker, atom_text(tree, base.atom)); found && symbol.kind == .Package {
+				if declaration, is_file_member := file_member(checker, callee, symbol); is_file_member && declaration.kind == .Procedure {
+					tree.calls[callee] = {.Member, declaration.node}
+					return check_procedure_call(checker, call, declaration.node)
+				}
 				return check_package_call(checker, call, symbol)
 			}
 		}
@@ -603,6 +612,16 @@ check_package_call :: proc(checker: ^Checker, call: Node_Id, package_symbol: Sym
 		}
 	}
 	return member.result
+}
+
+// `strings.contains` where `strings` is a package written in funC: its declarations are in the file under the
+// package's name, `strings_contains`, so that two packages can have a `contains` each
+file_member :: proc(checker: ^Checker, selector: Node_Id, package_symbol: Symbol) -> (declaration: Symbol, found: bool) {
+	tree := checker.tree
+	if find_package(atom_text(tree, tree.nodes[package_symbol.node].atom)) != nil do return {}, false
+	prefixed := strings.concatenate({package_symbol.name, "_", atom_text(tree, tree.nodes[selector].atom)}, checker.temporary)
+	declaration, found = lookup(checker, prefixed)
+	return declaration, found && (declaration.kind == .Procedure || declaration.kind == .Constant)
 }
 
 // `fmt.println`: ok = false when something was reported; member = nil when the package's contents are unknown
@@ -897,9 +916,24 @@ check_procedure_literal :: proc(checker: ^Checker, literal: Node_Id) -> Type {
 // what a conversion may turn one type into: numbers into numbers, enums and integers, and pointers and `rawptr`
 conversion_allowed :: proc(tree: ^Tree, have, target: Type) -> bool {
 	from, to := underlying_kind(tree, have), underlying_kind(tree, target)
+	if bytes_and_text(tree, have, target) do return true
 	return have == target || underlying(tree, have) == underlying(tree, target) ||
 		(is_numeric(from) && is_numeric(to)) || (from == .Enum && is_integer(to)) || (is_integer(from) && to == .Enum) ||
 		(from == .RawPtr && to == .Pointer) || (from == .Pointer && to == .RawPtr) || (from == .Pointer && to == .Pointer) || have == TYPE_INVALID || target == TYPE_INVALID
+}
+
+// the same bytes read another way: `string(bytes)`, `[]u8(text)`, `string(c_text)`, `cstring(pointer)`, `^u8(c_text)`
+bytes_and_text :: proc(tree: ^Tree, have, target: Type) -> bool {
+	from, to := underlying_kind(tree, have), underlying_kind(tree, target)
+	is_bytes :: proc(tree: ^Tree, type: Type) -> bool {
+		return underlying_kind(tree, type) == .Slice && underlying_kind(tree, type_element(tree, underlying(tree, type))) == .U8
+	}
+	is_byte_pointer :: proc(tree: ^Tree, type: Type) -> bool {
+		return underlying_kind(tree, type) == .Pointer && underlying_kind(tree, type_element(tree, underlying(tree, type))) == .U8
+	}
+	return (to == .String && (is_bytes(tree, have) || from == .CString)) ||
+		(from == .String && is_bytes(tree, target)) ||
+		(to == .CString && is_byte_pointer(tree, have)) || (from == .CString && is_byte_pointer(tree, target))
 }
 
 // what a map can be keyed by: things that are equal bit for bit, or strings

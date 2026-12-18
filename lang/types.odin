@@ -79,6 +79,7 @@ Call_Kind :: enum u8 {
 	Instance, // a call of a generic procedure: `target` is the instance
 	Builtin, // len, cap, new, free, make, delete, append, pop, clear, incl, excl, and the allocators
 	Conversion, // `f32(x)`
+	Member, // `strings.contains` as a name or a callee: `target` is the declaration `strings_contains` of a package written in funC
 }
 
 Call_Info :: struct {

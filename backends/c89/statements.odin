@@ -8,7 +8,8 @@ import "core:strings"
 import "../../lang"
 
 block :: proc(generator: ^Generator, block_node: lang.Node_Id) {
-	braces(generator, lang.list_items(generator.tree, generator.tree.nodes[block_node].slots[0]))
+	if generator.tree.nodes[block_node].kind == .ElseIf do braces(generator, {block_node}) // an `else if`
+	else do braces(generator, lang.list_items(generator.tree, generator.tree.nodes[block_node].slots[0]))
 }
 
 // `{ ... }` around statements; `prologue` lines come first, like a loop variable
@@ -76,7 +77,7 @@ statement :: proc(generator: ^Generator, statement_node: lang.Node_Id, opened: ^
 		} else do line(generator, "%s %s %s;", value(generator, first, true), C_OPERATORS[node.kind], value(generator, second, true))
 	case .ForEachPair:
 		pair_loop(generator, statement_node)
-	case .If:
+	case .If, .ElseIf:
 		line(generator, "if (%s)", value(generator, first, true))
 		block(generator, second)
 		if third != 0 {

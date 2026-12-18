@@ -68,6 +68,8 @@ gather_package_items :: proc(tree: ^Tree, source: []Node_Id, project: ^Project, 
 			continue
 		}
 		changed = true
+		// `core:strings` is used as `strings.contains`: the import stays, for the name `strings`
+		if strings.has_prefix(path, "core:") && !loaded[path] do append(into, item)
 		if loaded[path] do continue // brought in already, by this file or by another package
 		loaded[path] = true
 

@@ -43,6 +43,7 @@ struct = 'class ' name ':' indent fields*line dedent
 enum   = 'enum ' name ' {' members*', ' '}'
 member = name [' = ' value]
 if     = 'if ' condition then [newline 'else' otherwise]
+else_if   = ' if ' condition then [newline 'else' otherwise]
 while  = 'while ' condition body
 for_range = 'for ' variable ' in range(' from ', ' to ')' body
 for_through = 'for ' variable ' in through(' from ', ' to ')' body

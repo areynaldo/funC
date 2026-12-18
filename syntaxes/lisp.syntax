@@ -40,6 +40,7 @@ no_bounds_check = '(no_bounds_check' indent newline body dedent ')'
 block  = '(do' indent statements*line dedent ')'
 expr   = expression
 if     = '(if ' condition indent newline then [newline otherwise] dedent ')'
+else_if   = '(elseif ' condition indent newline then [newline otherwise] dedent ')'
 while  = '(while ' condition indent newline body dedent ')'
 for_range = '(for_range ' variable ' ' from ' ' to indent newline body dedent ')'
 for_through = '(for_through ' variable ' ' from ' ' to indent newline body dedent ')'

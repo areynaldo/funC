@@ -151,6 +151,22 @@ sum :: proc(label: int, numbers: ..int) -> int {
     expect_equal(sum(9, 10), 10)
 }
 
+pick :: proc(n: int) -> int {
+    if n < 0 {
+        return 1
+    } else if n == 0 {
+        return 2
+    } else {
+        return 3
+    }
+}
+
+#test else_if :: proc() {
+    expect_equal(pick(-5), 1)
+    expect_equal(pick(0), 2)
+    expect_equal(pick(7), 3)
+}
+
 #test characters :: proc() {
     letter: rune = 'a'
     expect_equal(letter, 97)
@@ -160,5 +176,5 @@ sum :: proc(label: int, numbers: ..int) -> int {
 `, "variadics")
 	if !ok do return
 	testing.expect_value(t, exit_code, 0)
-	testing.expect(t, strings.contains(output, "2 of 2 tests passed"), output)
+	testing.expect(t, strings.contains(output, "3 of 3 tests passed"), output)
 }

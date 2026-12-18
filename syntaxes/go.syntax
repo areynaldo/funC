@@ -39,6 +39,7 @@ pointer = '*' element
 block  = '{' indent statements*line dedent newline '}'
 expr   = expression
 if     = 'if ' condition ' ' then [' else ' otherwise]
+else_if   = 'if ' condition ' ' then [' else ' otherwise]
 while  = 'for ' condition ' ' body
 for_each = 'for _, ' variable ' := range ' collection ' ' body
 switch = 'switch ' subject ' {' cases*line newline '}'

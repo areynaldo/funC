@@ -30,6 +30,17 @@ find_package :: proc(path: string) -> ^Known_Package {
 	return nil
 }
 
+// A package written in funC puts `name_` in front of what it declares: `import "core:strings"` brings in `strings_contains`
+declares_package_names :: proc(tree: ^Tree, declarations: []Node_Id, alias: string) -> bool {
+	for declaration in declarations {
+		node := tree.nodes[declaration]
+		if node.kind != .FunctionDeclaration && node.kind != .ConstantDeclaration do continue
+		name := atom_text(tree, node.atom)
+		if len(name) > len(alias) && name[len(alias)] == '_' && name[:len(alias)] == alias do return true
+	}
+	return false
+}
+
 // `import "core:fmt"` is used as `fmt`
 package_alias :: proc(path: string) -> string {
 	cut := max(strings.last_index_byte(path, ':'), strings.last_index_byte(path, '/'))
@@ -117,7 +128,7 @@ check :: proc(tree: ^Tree, root: Node_Id, diagnostics: ^[dynamic]Diagnostic) {
 		#partial switch node.kind {
 		case .Import:
 			path := atom_text(tree, node.atom)
-			if find_package(path) == nil do report(&checker, .Unknown_Package, declaration, path)
+			if find_package(path) == nil && !declares_package_names(tree, declarations, package_alias(path)) do report(&checker, .Unknown_Package, declaration, path)
 			declare(&checker, file_scope, package_alias(path), .Package, declaration, TYPE_INVALID)
 		case .FunctionDeclaration:
 			declare(&checker, file_scope, atom_text(tree, node.atom), .Procedure, declaration, TYPE_INVALID)
@@ -536,6 +547,7 @@ check_procedure :: proc(checker: ^Checker, procedure: Node_Id) {
 // whether a block always ends in a return: its last statement is one, an if whose branches both do,
 // or a switch with a default whose cases all do
 block_returns :: proc(tree: ^Tree, block: Node_Id) -> bool {
+	if tree.nodes[block].kind == .ElseIf do return statements_return(tree, {block})
 	return statements_return(tree, list_items(tree, tree.nodes[block].slots[0]))
 }
 
@@ -547,7 +559,7 @@ statements_return :: proc(tree: ^Tree, statements: []Node_Id) -> bool {
 		return true
 	case .NoBoundsCheck:
 		return block_returns(tree, Node_Id(last.slots[0]))
-	case .If:
+	case .If, .ElseIf:
 		return last.slots[2] != 0 && block_returns(tree, Node_Id(last.slots[1])) && block_returns(tree, Node_Id(last.slots[2]))
 	case .Switch, .TypeSwitch:
 		has_default := false
@@ -563,7 +575,8 @@ statements_return :: proc(tree: ^Tree, statements: []Node_Id) -> bool {
 // ---- statements ----
 
 check_block :: proc(checker: ^Checker, block: Node_Id) {
-	check_statements(checker, list_items(checker.tree, checker.tree.nodes[block].slots[0]))
+	if checker.tree.nodes[block].kind == .ElseIf do check_statements(checker, {block}) // an `else if` is the one statement of the else
+	else do check_statements(checker, list_items(checker.tree, checker.tree.nodes[block].slots[0]))
 }
 
 // a scope of its own for the statements of a block or a `case`; `binding` is a name that's declared first
@@ -599,7 +612,7 @@ check_statement :: proc(checker: ^Checker, scope_start: int, statement: Node_Id)
 		check_assignment(checker, statement)
 	case .AddAssignment, .SubtractAssignment, .MultiplyAssignment, .DivideAssignment:
 		check_compound_assignment(checker, statement)
-	case .If:
+	case .If, .ElseIf:
 		expect_bool(checker, first, "an `if` condition")
 		check_block(checker, second)
 		if node.slots[2] != 0 do check_block(checker, Node_Id(node.slots[2]))

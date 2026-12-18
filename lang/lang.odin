@@ -49,6 +49,7 @@ Node_Kind :: enum u8 {
 	EnumMember,
 	Type,
 	PolymorphicType, // `$T`: a parameter type a generic procedure is instantiated with
+	ElseIf, // the `otherwise` of an `if` that is another `if`; before Block, which could take the `if` for its first statement
 	Block,
 	NoBoundsCheck,
 	Assignment,
@@ -383,6 +384,7 @@ KIND_NAMES := [Node_Kind]string {
 	.ForRangeInclusive   = "for_through",
 	.ForEach             = "for_each",
 	.If                  = "if",
+	.ElseIf              = "else_if",
 	.While               = "while",
 	.TypeSwitch          = "type_switch",
 	.Switch              = "switch",
@@ -488,7 +490,12 @@ FIELDS := #partial [Node_Kind][]Field {
 	.If                  = {
 		{"condition", .Child, 0, EXPRESSION, false},
 		{"then", .Child, 1, {.Block}, false},
-		{"otherwise", .Child, 2, {.Block}, true},
+		{"otherwise", .Child, 2, {.Block, .ElseIf}, true},
+	},
+	.ElseIf              = {
+		{"condition", .Child, 0, EXPRESSION, false},
+		{"then", .Child, 1, {.Block}, false},
+		{"otherwise", .Child, 2, {.Block, .ElseIf}, true},
 	},
 	.While               = {{"condition", .Child, 0, EXPRESSION, false}, {"body", .Child, 1, {.Block}, false}},
 	.TypeSwitch          = {{"binding", .Atom, 0, {}, false}, {"subject", .Child, 0, EXPRESSION, false}, {"cases", .List, 1, {.Case}, false}},

@@ -48,6 +48,7 @@ directive = '#' name ['(' arguments*', ' ')'] [' ' target]
 no_bounds_check = '#no_bounds_check ' body
 expr   = expression
 if     = 'if ' condition ' ' then [' else ' otherwise]
+else_if   = 'if ' condition ' ' then [' else ' otherwise]
 while  = 'for ' condition ' ' body
 for_range = 'for ' variable ' in ' from '..<' to ' ' body
 for_through = 'for ' variable ' in ' from '..=' to ' ' body

@@ -34,6 +34,7 @@ pointer = '&mut ' element
 block  = '{' indent statements*line dedent newline '}'
 expr   = expression ';'
 if     = 'if ' condition ' ' then [' else ' otherwise]
+else_if   = 'if ' condition ' ' then [' else ' otherwise]
 while  = 'while ' condition ' ' body
 for_range = 'for ' variable ' in ' from '..' to ' ' body
 for_through = 'for ' variable ' in ' from '..=' to ' ' body
