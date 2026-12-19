@@ -113,7 +113,8 @@ load_syntax_directory :: proc(directory: string, report: proc(path: string, text
 			if read_err != nil do continue
 			_, _, _, extends := find_extends(string(data))
 			if int(extends) != pass do continue
-			syntax, diagnostics := new_syntax(string(data), scratch.allocator)
+			// the diagnostics are reported below, after loading has given back its scratch space: they can't live in it
+			syntax, diagnostics := new_syntax(string(data), context.temp_allocator)
 			if syntax != nil do register_syntax(syntax)
 			else if report != nil do report(file.fullpath, string(data), diagnostics[:])
 		}

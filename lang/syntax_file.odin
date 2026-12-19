@@ -45,7 +45,8 @@ loader_error :: proc(loader: ^Syntax_Loader, start, end: int, format: string, ar
 }
 
 // On success the syntax is compiled and ready; on errors it's incomplete and should be destroyed.
-// The diagnostics and their messages are allocated with `allocator`
+// The diagnostics and their messages are allocated with `allocator`, which must not be the scratch arena: loading
+// takes scratch space itself and gives it back on return, and the diagnostics would go with it
 load_syntax :: proc(syntax: ^Syntax, text: string, allocator := context.temp_allocator) -> [dynamic]Diagnostic {
 	scratch := scratch_begin()
 	defer scratch_end(scratch)
@@ -905,8 +906,6 @@ syntaxes: [dynamic]^Syntax
 load_builtin_syntaxes :: proc "contextless" () {
 	context = runtime.default_context()
 	syntaxes = make([dynamic]^Syntax, long_lived_allocator())
-	scratch := scratch_begin()
-	defer scratch_end(scratch)
 	// the tree form first: the others fall back to it for kinds they don't spell. Then the syntaxes
 	// that stand alone, and last the ones that extend another
 	for pass in 0 ..< 3 {
@@ -914,8 +913,10 @@ load_builtin_syntaxes :: proc "contextless" () {
 			if !strings.has_suffix(file.name, ".syntax") do continue
 			_, _, _, extends := find_extends(string(file.data))
 			if (file.name == "func.syntax" ? 0 : extends ? 2 : 1) != pass do continue
-			syntax, diagnostics := new_syntax(string(file.data), scratch.allocator)
-			if len(diagnostics) > 0 do fmt.panicf("built-in syntax %s: %s", file.name, diagnostic_message(diagnostics[0], scratch.allocator))
+			// not the scratch arena: loading takes scratch space too and gives it back on return,
+			// which would take diagnostics allocated there with it
+			syntax, diagnostics := new_syntax(string(file.data), context.temp_allocator)
+			if len(diagnostics) > 0 do fmt.panicf("built-in syntax %s: %s", file.name, diagnostic_message(diagnostics[0], context.temp_allocator))
 			register_syntax(syntax)
 		}
 	}
