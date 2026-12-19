@@ -15,7 +15,7 @@
 #   group      parentheses for this syntax, written where precedence needs them, like (a + b) * c
 #              (default '(' ')')
 #   type.NAME  what this view calls a primitive type, one word: `type.f64 = double`. NAME is
-#              bool int i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 string. The tree keeps the
+#              bool i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 string cstring rawptr. The tree keeps the
 #              primitive's own name, so the same program reads `double` here and `f64` in Odin.
 #              A spelling can't be used as any other name in this view
 #
