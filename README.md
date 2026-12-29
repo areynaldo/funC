@@ -6,7 +6,7 @@
 
 funC stores your program as a tree, not as text. You read and write it in the syntax you like. Someone else uses a different one. The program stays the same.
 
-![Figure 1. A program is a tree. Each syntax is a view that reads and writes it; the compiler, the language server and the editors work on the tree.](docs/figure.svg)
+![Figure 1. A program is a tree. Each syntax is a view that reads and writes it; the compiler works on the tree.](docs/figure.svg)
 
 ```text
 Odin view                                  Python view
