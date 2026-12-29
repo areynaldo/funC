@@ -22,6 +22,7 @@ DIRECTIVES := [?]Directive_Info {
 	{"c_vararg", {.FunctionDeclaration}, 0, 0, check_c_vararg},
 	{"test", {.FunctionDeclaration}, 0, 0, check_test},
 	{"link", {}, 1, -1, check_link},
+	{"view", DECLARATION, 1, 2, check_view},
 }
 
 // the arguments of the directive `name` in front of a declaration, or nil
@@ -145,6 +146,15 @@ check_generated :: proc(checker: ^Checker, directive: Node_Id) {
 	tree := checker.tree
 	argument := list_items(tree, tree.nodes[directive].slots[0])[0]
 	if tree.nodes[argument].kind != .StringLiteral do type_error(checker, argument, "`#generated` takes the name of the metaprogram, as a string")
+}
+
+// `#view("table", "caption")` is metadata for an editor: how to show the declaration after it (the name of a view, and a caption).
+// It changes nothing in the program.
+check_view :: proc(checker: ^Checker, directive: Node_Id) {
+	tree := checker.tree
+	for argument in list_items(tree, tree.nodes[directive].slots[0]) {
+		if tree.nodes[argument].kind != .StringLiteral do type_error(checker, argument, "`#view` takes strings: the name of a view, and a caption")
+	}
 }
 
 // `#macro name :: proc(a: expr) -> expr { ... }`: see macros.odin. Macros are expanded away before

@@ -597,3 +597,34 @@ main :: proc() {
 }`)
 	testing.expect_value(t, len(generic), 2) // x and y
 }
+
+// `#view("table", "caption")` is metadata for an editor: it parses, checks and prints, and changes nothing in the program
+@(test)
+test_view_metadata :: proc(t: ^testing.T) {
+	tree: Tree
+	tree_init(&tree)
+	defer tree_destroy(&tree)
+	source := "package main\n#view(\"table\", \"Points\") LIMIT :: 3\n\nmain :: proc() {\n}"
+	file, diagnostics := parse(&tree, syntax("odin"), source)
+	check(&tree, file, &diagnostics)
+	for diagnostic in diagnostics do testing.expectf(t, false, "unexpected: %s", diagnostic_message(diagnostic))
+	bad, bad_diagnostics := parse(&tree, syntax("odin"), "package main\n#view(3) LIMIT :: 3\n\nmain :: proc() {\n}")
+	check(&tree, bad, &bad_diagnostics)
+	testing.expect(t, len(bad_diagnostics) > 0, "#view takes strings")
+}
+
+// a loop over literal bounds is written out, once for each value; another loop is left alone
+@(test)
+test_unroll_loops :: proc(t: ^testing.T) {
+	tree: Tree
+	tree_init(&tree)
+	defer tree_destroy(&tree)
+	source := "package main\n\nmain :: proc() {\n    for i in 0..<3 {\n        print(i)\n    }\n    for j in 0..<n {\n        print(j)\n    }\n}"
+	file, diagnostics := parse(&tree, syntax("odin"), source)
+	testing.expect(t, len(diagnostics) == 0)
+	unrolled := unroll_loops(&tree, file)
+	text := print_tree(&tree, syntax("odin"), unrolled, context.temp_allocator)
+	testing.expect(t, strings.contains(text, "print(0)") && strings.contains(text, "print(1)") && strings.contains(text, "print(2)"), text)
+	testing.expect(t, strings.contains(text, "for j in 0..<n"), text)
+	testing.expect(t, !strings.contains(text, "for i in"), text)
+}

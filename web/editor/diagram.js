@@ -1,398 +1,298 @@
-// The diagram: the tree drawn as boxes and arrows, left to right. A box is a node, with a row for each of its fields; an arrow
-// leaves the row of the field and ends at the box it holds. It is edited like the other panes (it asks the app for every change):
-// drag a box onto a row to put it in that field, or beside another box to put it in that list; double click a name to rename it;
-// the `+` on a row adds a node there; keys are the tree's.
+// The diagram: the program as boxes and arrows, at two levels of abstraction. Reading only: the text is where you write.
 //
-// A diagram of a whole program is too much to read, so it shows one declaration (the one with the selection) or, when the file is
-// small, the file. Deep nodes fold themselves when there would be too many boxes, and a click on the fold opens them.
+//   Overview     the declarations as in a UML class diagram: a box for each struct, enum, union, proc and constant, with its fields or
+//                its signature in compartments. An arrow from a struct to the type a field holds (solid), from a procedure to the
+//                types it takes and the procedures it calls (dashed). Metadata like `#view("table")` shows as a stereotype.
+//   Declaration  the tree of one declaration, a box for each node, opened to a readable depth; click a ▸ to open more.
+//
+// The layout is dagre's (a layered graph layout, about 100 KB) and the pan and zoom is panzoom's (about 30 KB); both are plain files
+// next to this one. Everything else is here: one string of HTML for the boxes, one SVG for the arrows.
 (function (root) {
 	const escapeHtml = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-	const WIDTH = 176, HEAD = 28, PORT = 21, GAP_X = 64, GAP_Y = 12, MOST_BOXES = 260;
+	const { label, category } = FuncViews;
+	const CHAR = 7.3, LINE = 17, HEAD = 26, MOST_BOXES = 120;
+	const clip = (text, most) => (text.length > most ? text.slice(0, most - 1) + "…" : text);
 
 	class Diagram {
-		constructor(host, app, structure) {
+		constructor(host, app) {
 			this.host = host;
 			this.app = app;
 			this.doc = app.doc;
-			this.structure = structure;
-			this.scale = 1;
-			this.scope = "declaration"; // or "file"
-			this.collapsed = new Set(); // folded by the person
-			this.expanded = new Set(); // opened by the person, though they would have folded themselves
-			this.boxes = new Map(); // uid: where its box is
-			this.rootRow = 0;
+			this.level = "overview";
+			this.focus = 0; // the uid of the declaration shown at the level Declaration
+			this.collapsed = new Set();
+			this.expanded = new Set();
 			this.visible = false;
-			host.innerHTML = `<div class="dbar"><span class="seg"><button data-d="declaration" title="the declaration with the selection">One declaration</button><button data-d="file" title="everything">Whole file</button></span>` +
-				`<span class="seg"><button data-d="out" title="zoom out">−</button><button data-d="in" title="zoom in">+</button><button data-d="fit" title="fit it in the pane">fit</button></span><span class="dim" id="diagram-note"></span></div>` +
-				`<div class="dscroll" tabindex="0"><div class="dcanvas"><svg class="dedges"><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs><g></g></svg><div class="dnodes"></div></div></div>`;
-			this.scroller = host.querySelector(".dscroll");
+			this.stale = true;
+			this.laidOut = "";
+			this.size = { width: 0, height: 0 };
+			host.innerHTML =
+				`<div class="dbar"><span class="seg"><button data-level="overview" title="the declarations and how they refer to each other">Overview</button>` +
+				`<button data-level="detail" title="the tree of one declaration">Declaration</button></span><span class="crumbs" data-crumbs></span><span class="grow"></span>` +
+				`<button data-zoom="out" title="zoom out">−</button><button data-zoom="in" title="zoom in">+</button><button data-zoom="fit" title="fit everything">fit</button></div>` +
+				`<div class="dsurface"><div class="dcanvas"><svg class="dedges"></svg><div class="dnodes"></div></div></div>`;
+			this.surface = host.querySelector(".dsurface");
 			this.canvas = host.querySelector(".dcanvas");
-			this.edges = host.querySelector(".dedges g");
-			this.svg = host.querySelector(".dedges");
+			this.edges = host.querySelector(".dedges");
 			this.nodes = host.querySelector(".dnodes");
-			host.querySelector(".dbar").addEventListener("click", (event) => this.bar(event));
-			this.scroller.addEventListener("pointerdown", (event) => this.pointerDown(event));
-			this.scroller.addEventListener("dblclick", (event) => this.doubleClick(event));
-			this.scroller.addEventListener("keydown", (event) => this.key(event));
-			this.scroller.addEventListener("wheel", (event) => this.wheel(event), { passive: false });
-			this.scroller.addEventListener("focus", () => app.focus("tree"));
+			this.canvas.style.transformOrigin = "0 0";
+			this.zoom = panzoom(this.canvas, {
+				maxZoom: 3, minZoom: 0.05, smoothScroll: false, zoomDoubleClickSpeed: 1,
+				beforeMouseDown: (event) => !!event.target.closest(".dn"),
+			});
+			host.addEventListener("click", (event) => this.click(event));
+			host.addEventListener("dblclick", (event) => this.doubleClick(event));
 		}
 
 		show(on) {
 			this.visible = on;
-			if (on) this.render();
+			if (on && this.stale) this.render();
 		}
 
-		bar(event) {
-			const what = event.target.dataset.d;
-			if (!what) return;
-			if (what === "declaration" || what === "file") { this.scope = what; this.render(); this.reveal(this.app.selectedRow()); }
-			else if (what === "in") this.zoom(1.2);
-			else if (what === "out") this.zoom(1 / 1.2);
-			else this.fit();
-		}
+		// ---- reading the tree ----
 
-		// ---- what is shown ----
+		fieldName(row, kid) { return this.doc.schema.kinds[this.doc.kind(row)].fields[this.doc.field(kid)].name; }
+		items(row, name) { return this.doc.children[row].filter((kid) => this.fieldName(row, kid) === name); }
+		child(row, name) { return this.items(row, name)[0] ?? -1; }
+		source(row) { return this.doc.text.slice(this.doc.indexOfByte(this.doc.start(row)), this.doc.indexOfByte(this.doc.end(row))); }
 
-		// the node the diagram starts at: the top-level declaration around the selection, or the file
-		scopeRow() {
+		// the top-level item that holds this node
+		topOf(row) {
 			const doc = this.doc;
-			if (this.scope === "file") return 0;
-			let row = this.app.selectedRow();
-			if (row <= 0) return doc.children[0].length === 1 || doc.n < 120 ? 0 : (doc.children[0][0] ?? 0);
-			while (doc.parent(row) > 0) row = doc.parent(row);
-			return row;
+			while (row > 0 && doc.parent(row) > 0) row = doc.parent(row);
+			return row > 0 ? row : -1;
 		}
 
-		// how deep to open: as deep as keeps the boxes few enough to read
-		depthLimit(rootRow) {
+		// ---- the two levels, as a graph: boxes with a size, and arrows between them ----
+
+		overviewGraph() {
 			const doc = this.doc;
-			const depth = new Map([[rootRow, 0]]);
-			const counts = [];
-			for (let row = rootRow; row <= doc.last[rootRow]; row++) {
-				const level = row === rootRow ? 0 : depth.get(doc.parent(row)) + 1;
-				depth.set(row, level);
-				counts[level] = (counts[level] || 0) + 1;
+			const declarations = new Map(); // name: its box, for the structs, enums, unions and procedures that can be pointed at
+			const nodes = [];
+			for (const item of doc.children[0]) {
+				let target = item;
+				const stereotypes = [];
+				while (doc.kindName(target) === "directive") {
+					const arguments_ = this.items(target, "arguments").map((kid) => doc.atom(kid));
+					stereotypes.push(doc.atom(target) === "view" ? "view: " + (arguments_[0] || "") : doc.atom(target));
+					target = this.child(target, "target");
+					if (target < 0) break;
+				}
+				if (target < 0 || doc.kindName(target) === "import" || doc.kindName(target) === "directive") continue;
+				const kind = doc.kindName(target);
+				const lines = this.compartment(target, kind);
+				const title = doc.atom(target) || label(kind);
+				const stereotype = [kind === "proc" ? "fn" : kind, ...stereotypes].join(", ");
+				const width = Math.max(120, ...lines.map((line) => line.length * CHAR + 20), (title.length + 2) * 8.2 + 20, (stereotype.length + 4) * 6.4 + 20);
+				const height = HEAD + 14 + (lines.length ? lines.length * LINE + 8 : 0);
+				const node = { id: String(doc.uid(item)), uid: doc.uid(item), row: target, kind, w: width, h: height, title, stereotype, lines, cls: "c-" + category(doc, doc.kind(target)) };
+				nodes.push(node);
+				if (doc.atom(target)) declarations.set(doc.atom(target), node);
 			}
-			let total = 0;
-			for (let level = 0; level < counts.length; level++) {
-				total += counts[level];
-				if (total > MOST_BOXES && level > 0) return level - 1;
-			}
-			return Infinity;
-		}
-
-		isFolded(row, depth, limit) {
-			const uid = this.doc.uid(row);
-			if (this.collapsed.has(uid)) return true;
-			return depth >= limit && !this.expanded.has(uid);
-		}
-
-		// a box for every node that shows, with its field rows and the boxes it points at
-		build(rootRow) {
-			const doc = this.doc;
-			const limit = this.depthLimit(rootRow);
-			const make = (row, depth) => {
-				const fields = doc.schema.kinds[doc.kind(row)].fields;
-				const box = { row, depth, ports: [], kids: [], folded: false };
-				const folded = doc.children[row].length > 0 && this.isFolded(row, depth, limit);
-				box.folded = folded;
-				fields.forEach((field, index) => {
-					if (field.kind === 0) return;
-					const items = doc.children[row].filter((kid) => doc.field(kid) === index);
-					if (field.kind === 2 && field.optional && !items.length) return;
-					const port = { field: index, name: field.name, list: field.kind === 2, count: items.length, absent: !items.length };
-					box.ports.push(port);
-					if (!folded) for (const kid of items) box.kids.push({ port: box.ports.length - 1, box: make(kid, depth + 1) });
-				});
-				box.height = HEAD + box.ports.length * PORT + 4;
-				return box;
+			const edges = [], seen = new Set();
+			const add = (from, to, text, dashed) => {
+				const key = from.id + ">" + to.id + ">" + text;
+				if (from === to || seen.has(key)) return;
+				seen.add(key);
+				edges.push({ from: from.id, to: to.id, label: text, dashed });
 			};
-			return make(rootRow, 0);
+			for (const node of nodes) {
+				// a type it names is a link; a name of a procedure inside the body is a call
+				const walk = (row, inBody, owner) => {
+					const kind = doc.kindName(row);
+					const own = kind === "param" || kind === "member" ? doc.atom(row) : owner;
+					if (kind === "type" && declarations.has(doc.atom(row))) add(node, declarations.get(doc.atom(row)), node.kind === "proc" ? "" : owner, node.kind === "proc");
+					else if (kind === "id" && inBody && declarations.get(doc.atom(row))?.kind === "proc") add(node, declarations.get(doc.atom(row)), "calls", true);
+					for (const kid of doc.children[row]) walk(kid, inBody || this.fieldName(row, kid) === "body", own);
+				};
+				for (const kid of doc.children[node.row]) walk(kid, this.fieldName(node.row, kid) === "body", "");
+			}
+			return { nodes, edges, direction: "TB" };
 		}
 
-		measure(box) {
-			let span = 0;
-			for (const kid of box.kids) { this.measure(kid.box); span += kid.box.span + GAP_Y; }
-			span = Math.max(span - GAP_Y, 0);
-			box.kidsSpan = span;
-			box.span = Math.max(box.height, span);
+		// the lines under the name of a declaration
+		compartment(row, kind) {
+			const typeOf = (member) => { const type = this.child(member, "type"); return type < 0 ? "" : this.source(type); };
+			const named = (member) => this.doc.atom(member) + (typeOf(member) ? ": " + typeOf(member) : "");
+			if (kind === "proc") {
+				const lines = this.items(row, "parameters").map(named);
+				const result = this.child(row, "result");
+				if (result >= 0) lines.push("→ " + this.source(result));
+				return lines.map((line) => clip(line, 40));
+			}
+			if (kind === "const") {
+				const value = this.child(row, "value");
+				return value < 0 ? [] : [clip("= " + this.source(value).replace(/\s+/g, " "), 40)];
+			}
+			return this.doc.children[row].filter((kid) => ["param", "member", "field"].includes(this.doc.kindName(kid))).map((kid) => clip(named(kid), 40));
 		}
 
-		place(box, left, top) {
-			box.x = left;
-			let at = top + (box.span - box.kidsSpan) / 2;
-			for (const kid of box.kids) { this.place(kid.box, left + WIDTH + GAP_X, at); at += kid.box.span + GAP_Y; }
-			if (box.kids.length) {
-				const first = box.kids[0].box, last = box.kids[box.kids.length - 1].box;
-				box.y = (first.y + first.height / 2 + last.y + last.height / 2) / 2 - box.height / 2;
-			} else box.y = top + (box.span - box.height) / 2;
+		detailGraph() {
+			const doc = this.doc;
+			let top = doc.rowOfUid(this.focus);
+			if (top < 0) {
+				top = doc.children[0][0] ?? -1;
+				if (top < 0) return { nodes: [], edges: [], direction: "LR" };
+				this.focus = doc.uid(top);
+			}
+			// how deep to open: as deep as keeps the boxes few enough to read
+			const counts = [];
+			const count = (row, depth) => { counts[depth] = (counts[depth] || 0) + 1; for (const kid of doc.children[row]) count(kid, depth + 1); };
+			count(top, 0);
+			let limit = 1, total = counts[0];
+			while (limit < counts.length && total + counts[limit] <= MOST_BOXES) total += counts[limit++];
+			const nodes = [], edges = [];
+			const walk = (row, depth) => {
+				const uid = doc.uid(row), kids = doc.children[row];
+				const folded = kids.length > 0 && (this.collapsed.has(uid) || (depth >= limit && !this.expanded.has(uid)));
+				const name = label(doc.kindName(row));
+				const shown = doc.isHole(row) ? "?" : clip(doc.atom(row), 18);
+				const html = `<div class="dh">${kids.length ? `<span class="tog" data-act="fold">${folded ? "▸" : "▾"}</span>` : ""}<span class="chip">${escapeHtml(name)}</span>` +
+					(shown ? `<span class="a">${escapeHtml(shown)}</span>` : "") + (folded ? `<span class="fold">+${doc.last[row] - row}</span>` : "") + `</div>`;
+				nodes.push({ id: String(uid), uid, row, w: (kids.length ? 28 : 14) + name.length * 7 + 14 + (shown ? shown.length * CHAR + 8 : 0) + (folded ? 36 : 0), h: HEAD, html, cls: "c-" + category(doc, doc.kind(row)), flat: true });
+				if (folded) return;
+				let previous = -1;
+				for (const kid of kids) {
+					const at = doc.field(kid);
+					edges.push({ from: String(uid), to: String(doc.uid(kid)), label: at !== previous ? this.fieldName(row, kid) : "", dashed: false });
+					previous = at;
+					walk(kid, depth + 1);
+				}
+			};
+			walk(top, 0);
+			return { nodes, edges, direction: "LR" };
 		}
 
 		// ---- drawing ----
 
 		render() {
-			if (!this.visible) return;
-			const doc = this.doc;
-			if (doc.n === 0) { this.nodes.innerHTML = ""; this.edges.innerHTML = ""; return; }
-			this.rootRow = this.scopeRow();
-			this.bad = new Map();
-			for (const problem of doc.problems) {
-				const row = doc.nodeAt(problem.start);
-				if (row >= 0 && (!this.bad.has(row) || problem.severity < this.bad.get(row).severity)) this.bad.set(row, problem);
+			if (!this.visible || this.doc.n === 0) { this.stale = true; return; }
+			this.stale = false;
+			const graph = this.level === "overview" ? this.overviewGraph() : this.detailGraph();
+			const layout = new dagre.graphlib.Graph({ multigraph: true });
+			const down = graph.direction === "TB";
+			layout.setGraph({ rankdir: graph.direction, nodesep: down ? 36 : 10, ranksep: down ? 54 : 60, marginx: 20, marginy: 20 });
+			layout.setDefaultEdgeLabel(() => ({}));
+			for (const node of graph.nodes) layout.setNode(node.id, { width: node.w, height: node.h });
+			graph.edges.forEach((edge, index) => { edge.name = "e" + index; layout.setEdge(edge.from, edge.to, { label: edge.label, dashed: edge.dashed }, edge.name); });
+			dagre.layout(layout);
+
+			let boxes = "";
+			for (const node of graph.nodes) {
+				const place = layout.node(node.id);
+				const inside = node.flat ? node.html : `<div class="dh"><i>«${escapeHtml(node.stereotype)}»</i><b>${escapeHtml(node.title)}</b></div>` +
+					(node.lines.length ? `<div class="dc">${node.lines.map((line) => `<div>${escapeHtml(line)}</div>`).join("")}</div>` : "");
+				boxes += `<div class="dn ${node.cls}${node.flat ? " flat" : ""}" data-uid="${node.uid}" style="left:${(place.x - node.w / 2).toFixed(1)}px;top:${(place.y - node.h / 2).toFixed(1)}px;width:${node.w}px;height:${node.h}px">${inside}</div>`;
 			}
-			const tree = this.build(this.rootRow);
-			this.measure(tree);
-			this.place(tree, 20, 20);
-			let html = "", paths = "", right = 0, bottom = 0;
-			this.boxes.clear();
-			const draw = (box) => {
-				html += this.boxHtml(box);
-				this.boxes.set(doc.uid(box.row), box);
-				right = Math.max(right, box.x + WIDTH);
-				bottom = Math.max(bottom, box.y + box.height);
-				for (const kid of box.kids) {
-					const x1 = box.x + WIDTH, y1 = box.y + HEAD + kid.port * PORT + PORT / 2;
-					const x2 = kid.box.x, y2 = kid.box.y + HEAD / 2;
-					const bend = Math.max(24, (x2 - x1) / 2);
-					paths += `<path data-to="${doc.uid(kid.box.row)}" d="M${x1},${y1} C${x1 + bend},${y1} ${x2 - bend},${y2} ${x2 - 2},${y2}" marker-end="url(#arrow)"/>`;
-					draw(kid.box);
+			let paths = `<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9" fill="none" stroke="currentColor" stroke-width="1.4"/></marker></defs>`;
+			for (const edge of graph.edges) {
+				const points = layout.edge(edge.from, edge.to, edge.name).points;
+				const d = points.map((point, index) => (index === 0 ? "M" : "L") + point.x.toFixed(1) + " " + point.y.toFixed(1)).join(" ");
+				paths += `<path d="${d}" marker-end="url(#arrow)"${edge.dashed ? ` stroke-dasharray="5 4"` : ""}/>`;
+				if (edge.label) {
+					const middle = points[Math.floor(points.length / 2)];
+					paths += `<text x="${(middle.x + 4).toFixed(1)}" y="${(middle.y - 3).toFixed(1)}">${escapeHtml(edge.label)}</text>`;
 				}
-			};
-			draw(tree);
-			this.size = { width: right + 40, height: bottom + 40 };
-			this.nodes.innerHTML = html;
+			}
+			const size = layout.graph();
+			this.size = { width: size.width || 0, height: size.height || 0 };
+			this.edges.setAttribute("width", this.size.width);
+			this.edges.setAttribute("height", this.size.height);
 			this.edges.innerHTML = paths;
-			this.svg.setAttribute("width", this.size.width);
-			this.svg.setAttribute("height", this.size.height);
+			this.nodes.innerHTML = boxes;
 			this.canvas.style.width = this.size.width + "px";
 			this.canvas.style.height = this.size.height + "px";
-			this.applyScale();
-			for (const button of this.host.querySelectorAll(".dbar [data-d=declaration], .dbar [data-d=file]")) button.classList.toggle("on", button.dataset.d === this.scope);
-			const shown = this.boxes.size;
-			this.host.querySelector("#diagram-note").textContent = shown + " of " + (doc.last[this.rootRow] - this.rootRow + 1) + " nodes";
-			this.mark();
+			this.updateBar();
+			this.markSelection(this.app.selectedRow());
+			// a new picture is fitted; the same picture after an edit stays where the person put it
+			const key = this.level + ":" + (this.level === "detail" ? this.focus : "");
+			if (key !== this.laidOut) { this.laidOut = key; this.fit(); }
 		}
 
-		boxHtml(box) {
+		updateBar() {
 			const doc = this.doc;
-			const row = box.row, uid = doc.uid(row), name = doc.kindName(row), atom = doc.atom(row);
-			const cat = FuncViews.category(doc, doc.kind(row));
-			const hole = doc.isHole(row);
-			const problem = this.bad.get(row);
-			let head = "";
-			if (doc.children[row].length) head += `<span class="tog" data-act="dtoggle" title="${box.folded ? "open" : "fold"}">${box.folded ? "▸" : "▾"}</span>`;
-			head += hole ? `<span class="hole" data-edit>?</span>` : `<span class="chip">${escapeHtml(FuncViews.label(name))}</span>` + (atom ? `<span class="a" data-edit title="${escapeHtml(atom)}">${escapeHtml(atom.length > 16 ? atom.slice(0, 15) + "…" : atom)}</span>` : "");
-			if (box.folded) head += `<span class="dim fold">+${doc.last[row] - row}</span>`;
-			if (problem) head += `<span class="${problem.severity === 2 ? "warn-dot" : "err-dot"}" title="${escapeHtml(problem.message)}">●</span>`;
-			const ports = box.ports.map((port) => `<div class="port${port.absent ? " absent" : ""}" data-parent="${uid}" data-field="${port.field}" data-list="${port.list ? 1 : 0}" style="height:${PORT}px">` +
-				`<span class="pl">${escapeHtml(port.name)}</span>${port.list && port.count ? `<span class="pc">${port.count}</span>` : ""}` +
-				`${port.list || port.absent ? `<b class="padd" data-act="dadd" title="add a node here">+</b>` : ""}</div>`).join("");
-			return `<div class="dn c-${cat}" data-uid="${uid}" style="left:${box.x}px;top:${box.y}px;width:${WIDTH}px;height:${box.height}px"><div class="dh own" style="height:${HEAD}px">${head}</div>${ports}</div>`;
-		}
-
-		// the selection is a class, and the arrows from it up to the file are drawn heavier
-		mark() {
-			const doc = this.doc;
-			this.nodes.querySelectorAll(".dn.sel").forEach((element) => element.classList.remove("sel"));
-			this.edges.querySelectorAll("path.hot").forEach((element) => element.classList.remove("hot"));
-			const row = this.app.selectedRow();
-			if (row < 0) return;
-			this.nodes.querySelector(`.dn[data-uid="${doc.uid(row)}"]`)?.classList.add("sel");
-			for (let at = row; at >= 0; at = doc.parent(at)) this.edges.querySelector(`path[data-to="${doc.uid(at)}"]`)?.classList.add("hot");
-		}
-
-		// the selection moved: show the declaration it is in, and bring its box into view
-		onSelect(row) {
-			if (!this.visible) return;
-			if (row < 0) return this.mark();
-			const root = this.scopeRow();
-			if (root !== this.rootRow || !this.boxes.has(this.doc.uid(row))) this.render();
-			else this.mark();
-			this.reveal(row);
-		}
-
-		reveal(row) {
-			if (!this.visible || row < 0) return;
-			this.nodes.querySelector(`.dn[data-uid="${this.doc.uid(row)}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
-		}
-
-		// ---- zoom ----
-
-		applyScale() {
-			this.canvas.style.transform = `scale(${this.scale})`;
-			this.canvas.style.transformOrigin = "0 0";
-			this.scroller.firstElementChild.style.marginRight = this.size ? (this.size.width * (this.scale - 1)) + "px" : "0";
-			this.scroller.firstElementChild.style.marginBottom = this.size ? (this.size.height * (this.scale - 1)) + "px" : "0";
-		}
-
-		zoom(factor) {
-			this.scale = Math.min(2, Math.max(0.2, this.scale * factor));
-			this.applyScale();
+			for (const button of this.host.querySelectorAll("[data-level]")) button.classList.toggle("on", button.dataset.level === this.level);
+			const row = this.level === "detail" ? doc.rowOfUid(this.focus) : -1;
+			this.host.querySelector("[data-crumbs]").innerHTML = `<a data-level="overview">${escapeHtml(doc.atom(0) || "file")}</a>` + (row >= 0 ? ` › <b>${escapeHtml(doc.atom(row) || label(doc.kindName(row)))}</b>` : "");
 		}
 
 		fit() {
-			if (!this.size) return;
-			const box = this.scroller.getBoundingClientRect();
-			this.scale = Math.min(1, (box.width - 8) / this.size.width, (box.height - 8) / this.size.height);
-			this.applyScale();
-			this.scroller.scrollTo(0, 0);
+			const { width, height } = this.size;
+			const room = { width: this.surface.clientWidth, height: this.surface.clientHeight };
+			if (!width || !room.width) return;
+			const scale = Math.min(1, room.width / width, room.height / height);
+			this.zoom.zoomAbs(0, 0, scale);
+			this.zoom.moveTo(Math.max(0, (room.width - width * scale) / 2), Math.max(0, (room.height - height * scale) / 2));
 		}
 
-		wheel(event) {
-			if (!event.ctrlKey && !event.metaKey) return;
-			event.preventDefault();
-			this.zoom(event.deltaY < 0 ? 1.1 : 1 / 1.1);
+		// ---- selection ----
+
+		// the node selected somewhere else: show it here (at the level Declaration, the declaration it is in)
+		onSelect(row) {
+			if (!this.visible) return;
+			const top = row >= 0 ? this.topOf(row) : -1;
+			if (this.level === "detail" && top >= 0 && this.doc.uid(top) !== this.focus) { this.focus = this.doc.uid(top); this.render(); return; }
+			this.markSelection(row);
 		}
 
-		// ---- pointer ----
+		markSelection(row) {
+			this.nodes.querySelectorAll(".dn.sel").forEach((element) => element.classList.remove("sel"));
+			if (row < 0) return;
+			const top = this.topOf(row);
+			const uid = this.level === "overview" ? (top >= 0 ? this.doc.uid(top) : -1) : this.doc.uid(row);
+			this.nodes.querySelector(`.dn[data-uid="${uid}"]`)?.classList.add("sel");
+		}
 
-		pointerDown(event) {
-			if (event.button !== 0 || event.target.closest("input")) return;
-			const doc = this.doc;
-			this.scroller.focus({ preventScroll: true });
-			const toggle = event.target.closest("[data-act=dtoggle]");
-			if (toggle) {
-				const row = doc.rowOfUid(Number(toggle.closest(".dn").dataset.uid));
-				const uid = doc.uid(row);
-				const box = this.boxes.get(uid);
-				if (box && box.folded) { this.collapsed.delete(uid); this.expanded.add(uid); } else { this.expanded.delete(uid); this.collapsed.add(uid); }
+		// bring the selected box to the middle if it is out of sight
+		reveal() {
+			const element = this.nodes.querySelector(".dn.sel");
+			if (!element || !this.visible) return;
+			const box = element.getBoundingClientRect(), view = this.surface.getBoundingClientRect();
+			if (box.left >= view.left && box.right <= view.right && box.top >= view.top && box.bottom <= view.bottom) return;
+			const transform = this.zoom.getTransform();
+			this.zoom.moveTo(transform.x + (view.left + view.width / 2) - (box.left + box.width / 2), transform.y + (view.top + view.height / 2) - (box.top + box.height / 2));
+		}
+
+		// ---- events ----
+
+		click(event) {
+			const level = event.target.closest("[data-level]");
+			if (level) return this.setLevel(level.dataset.level);
+			const zoom = event.target.closest("[data-zoom]");
+			if (zoom) {
+				const view = this.surface.getBoundingClientRect();
+				if (zoom.dataset.zoom === "fit") this.fit();
+				else this.zoom.zoomTo(view.left + view.width / 2, view.top + view.height / 2, zoom.dataset.zoom === "in" ? 1.3 : 1 / 1.3);
+				return;
+			}
+			const node = event.target.closest(".dn");
+			if (!node) return;
+			const uid = Number(node.dataset.uid);
+			const fold = event.target.closest("[data-act=fold]");
+			if (fold) {
+				if (fold.textContent === "▾") { this.expanded.delete(uid); this.collapsed.add(uid); } else { this.collapsed.delete(uid); this.expanded.add(uid); }
 				this.render();
 				return;
 			}
-			const add = event.target.closest("[data-act=dadd]") || event.target.closest(".port.absent");
-			if (add) {
-				event.preventDefault(); // or the mouse press moves the focus off the prompt that opens
-				const port = add.closest(".port");
-				const parentRow = doc.rowOfUid(Number(port.dataset.parent)), field = Number(port.dataset.field);
-				const count = doc.children[parentRow].filter((kid) => doc.field(kid) === field).length;
-				this.app.openInsert(parentRow, field, count);
-				return;
-			}
-			const head = event.target.closest(".dh");
-			const node = event.target.closest(".dn");
-			if (!node) return this.pan(event);
-			const uid = Number(node.dataset.uid);
 			this.app.select(uid, "diagram");
-			if (!head) return;
-			const start = { x: event.clientX, y: event.clientY };
-			const move = (next) => {
-				if (Math.hypot(next.clientX - start.x, next.clientY - start.y) < 5) return;
-				removeEventListener("pointermove", move);
-				removeEventListener("pointerup", up);
-				this.structure.beginDrag({ uid }, this.structure.labelOf(uid), next, this);
-			};
-			const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
-			addEventListener("pointermove", move);
-			addEventListener("pointerup", up);
 		}
 
-		// drag the background to move around
-		pan(event) {
-			const origin = { x: event.clientX, y: event.clientY, left: this.scroller.scrollLeft, top: this.scroller.scrollTop };
-			const move = (next) => {
-				this.scroller.scrollLeft = origin.left - (next.clientX - origin.x);
-				this.scroller.scrollTop = origin.top - (next.clientY - origin.y);
-			};
-			const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); };
-			addEventListener("pointermove", move);
-			addEventListener("pointerup", up);
-		}
-
-		// ---- dropping on the diagram (the drag itself is the tree pane's) ----
-
-		// a row takes the node into its field; a box takes it beside itself, in the list it is in
-		targetAt(x, y, payload) {
-			const doc = this.doc;
-			const under = document.elementFromPoint(x, y);
-			if (!under || !this.host.contains(under)) return null;
-			const port = under.closest(".port");
-			if (port) {
-				const parentRow = doc.rowOfUid(Number(port.dataset.parent)), field = Number(port.dataset.field);
-				if (this.structure.legal(parentRow, field, payload)) {
-					const list = port.dataset.list === "1";
-					return { parentRow, field, index: list ? doc.children[parentRow].filter((kid) => doc.field(kid) === field).length : 0, element: port, how: list ? "into" : "replace" };
-				}
-			}
-			for (let element = under.closest(".dn"); element; element = element.parentElement?.closest(".dn")) {
-				const row = doc.rowOfUid(Number(element.dataset.uid));
-				if (row < 0 || (payload.uid && doc.rowOfUid(payload.uid) === row)) return null;
-				const parentRow = doc.parent(row);
-				if (parentRow < 0) return null;
-				const field = doc.field(row);
-				if (!this.structure.legal(parentRow, field, payload)) return null;
-				if (doc.schema.kinds[doc.kind(parentRow)].fields[field].kind === 1) return { parentRow, field, index: 0, element, how: "replace", whole: true };
-				const rect = element.getBoundingClientRect();
-				const after = y > rect.top + rect.height / 2;
-				return { parentRow, field, index: doc.item(row) + (after ? 1 : 0), element, how: after ? "after" : "before", whole: true };
-			}
-			return null;
-		}
-
-		showTarget(target) {
-			this.structure.showTarget(target);
-		}
-
-		// ---- editing a name ----
-
+		// opening a declaration of the overview shows its tree
 		doubleClick(event) {
-			const editable = event.target.closest("[data-edit]");
-			if (!editable) return;
-			const row = this.doc.rowOfUid(Number(editable.closest(".dn").dataset.uid));
-			if (row >= 0) { event.preventDefault(); this.edit(row, editable); }
+			const node = event.target.closest(".dn");
+			if (!node || this.level !== "overview") return;
+			this.app.select(Number(node.dataset.uid), "diagram");
+			this.setLevel("detail");
 		}
 
-		edit(row, element) {
-			const doc = this.doc;
-			if (row < 0) return;
-			if (doc.isHole(row)) return this.app.openPrompt(row);
-			if (!doc.atom(row)) return;
-			element = element || this.nodes.querySelector(`.dn[data-uid="${doc.uid(row)}"] [data-edit]`);
-			if (!element) return;
-			const uid = doc.uid(row);
-			const input = document.createElement("input");
-			input.className = "edit-in";
-			input.value = doc.atom(row);
-			input.size = Math.max(6, Math.min(input.value.length + 1, 18));
-			element.replaceChildren(input);
-			input.focus();
-			input.select();
-			let finished = false;
-			const finish = (keep) => {
-				if (finished) return;
-				finished = true;
-				if (keep && input.value !== doc.atom(doc.rowOfUid(uid))) this.app.apply(() => doc.setAtom(uid, input.value));
-				else this.render();
-				this.scroller.focus({ preventScroll: true });
-			};
-			input.addEventListener("keydown", (event) => {
-				event.stopPropagation();
-				if (event.key === "Enter") finish(true);
-				else if (event.key === "Escape") finish(false);
-			});
-			input.addEventListener("blur", () => finish(true));
-		}
-
-		// ---- keys: the tree's, with folding and renaming done here ----
-
-		key(event) {
-			if (event.target.closest("input")) return;
-			const row = this.app.selectedRow();
-			const doc = this.doc;
-			const key = event.key;
-			if (row >= 0 && !event.ctrlKey && !event.metaKey) {
-				const uid = doc.uid(row);
-				if (key === "Enter" || key === "i" || key === "a") { event.preventDefault(); return this.edit(row); }
-				if (key === " ") {
-					event.preventDefault();
-					const box = this.boxes.get(uid);
-					if (box && box.folded) { this.collapsed.delete(uid); this.expanded.add(uid); } else { this.expanded.delete(uid); this.collapsed.add(uid); }
-					return this.render();
-				}
-				if (key === "h" || key === "ArrowLeft") { event.preventDefault(); return this.structure.go(doc.parent(row)); }
-				if (key === "l" || key === "ArrowRight") { event.preventDefault(); const box = this.boxes.get(uid); if (box && box.folded) { this.collapsed.delete(uid); this.expanded.add(uid); this.render(); } else if (doc.children[row].length) this.structure.go(doc.children[row][0]); return; }
+		setLevel(level) {
+			if (level === "detail") {
+				const row = this.app.selectedRow();
+				const top = row >= 0 ? this.topOf(row) : -1;
+				if (top >= 0) this.focus = this.doc.uid(top);
 			}
-			this.structure.key(event);
+			this.level = level;
+			this.render();
 		}
 	}
 

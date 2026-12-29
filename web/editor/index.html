@@ -4,30 +4,19 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>funC editor: a program is a tree</title>
-<meta name="description" content="Edit a funC program as text in any syntax, or as a tree you can drag around. Runs in your browser.">
+<meta name="description" content="Write a funC program as text in any syntax, and see the same tree as an outline, a diagram, a map, C89 or another display. Runs in your browser.">
 <link rel="stylesheet" href="editor.css">
 </head>
 <body>
 <header class="top">
 	<h1>funC editor</h1>
-	<p>A program is a tree. Edit it as text in any syntax, as an outline, as nested blocks or as a diagram: they are the same tree, so a change in one is a change in all.</p>
+	<p>Write the program on the left, in any syntax. On the right is the same tree: as an outline, a diagram at two levels, a map, or transformed.</p>
 	<nav><a href="/">home</a><a href="/projects/func/">about</a><a href="/func/">playground</a></nav>
 </header>
 
 <div class="bar">
 	<label>Example <select id="example" title="a program to start from"></select></label>
 	<label>Syntax <select id="view" title="the same tree, written in another syntax"></select></label>
-	<span class="seg" id="layout" role="group" aria-label="layout">
-		<button data-layout="code" title="text only">Text</button>
-		<button data-layout="split" title="text and tree side by side">Split</button>
-		<button data-layout="tree" title="the tree only">Tree</button>
-		<button data-layout="diagram" title="boxes and arrows">Diagram</button>
-		<button data-layout="output" title="the canonical tree, or the C89 it compiles to">Output</button>
-	</span>
-	<span class="seg" id="style" role="group" aria-label="tree style">
-		<button data-style="tree" title="one node per line">Outline</button>
-		<button data-style="blocks" title="nested blocks, with custom views">Blocks</button>
-	</span>
 	<button id="vim" title="vim keys in the text (Esc, then : for commands)">vim</button>
 	<span class="seg">
 		<button id="undo" title="undo (u, ctrl-z)">↶</button>
@@ -39,68 +28,75 @@
 	<button id="help" title="keys">?</button>
 </div>
 
-<main id="main" class="layout-split">
-	<aside id="palette" class="palette" aria-label="things to drag into the tree"></aside>
-	<section id="code" class="pane" aria-label="text"></section>
-	<section id="structure" class="pane" tabindex="0" aria-label="tree"></section>
-	<section id="diagram" class="pane" aria-label="diagram"></section>
-	<section id="output" class="pane" aria-label="output">
-		<div class="obar"><label>Show <select id="output-kind"><option value="c89">C89 (compiled)</option><option value="func">Canonical tree (.func)</option></select></label><span class="dim" id="output-note"></span></div>
-		<div class="oprobs" id="output-problems"></div>
-		<pre class="obody" id="output-text"></pre>
+<main id="main">
+	<section class="pane" aria-label="text">
+		<div class="head"><span class="title">Program</span><span class="dim" id="message"></span></div>
+		<div id="code" class="body"></div>
 	</section>
-	<aside id="side" class="side">
-		<div class="box"><div class="cap">map <span class="dim" id="map-note"></span></div><canvas id="map"></canvas></div>
-		<div class="box" id="inspector"></div>
-		<div class="box grow" id="problems"></div>
-	</aside>
+	<section class="pane" aria-label="view">
+		<div class="head">
+			<label class="title">Show
+				<select id="show" title="what to show of the tree">
+					<optgroup label="the tree">
+						<option value="outline">Outline</option>
+						<option value="diagram">Diagram</option>
+						<option value="map">Map</option>
+					</optgroup>
+					<optgroup label="the program, transformed">
+						<option value="c89">C89 (compiled)</option>
+						<option value="func">Canonical tree (.func)</option>
+						<option value="expanded">Macros expanded</option>
+						<option value="unrolled">Loops unrolled</option>
+						<option value="method">Calls as methods</option>
+						<option value="pipe">Calls as pipes</option>
+					</optgroup>
+				</select>
+			</label>
+			<span class="dim" id="show-note"></span>
+		</div>
+		<div class="body">
+			<div id="structure" class="outline" tabindex="0" aria-label="outline"></div>
+			<div id="diagram" aria-label="diagram"></div>
+			<div id="map-box"><canvas id="map"></canvas></div>
+			<div id="output" class="output"><div class="oprobs" id="output-problems"></div><pre id="output-text"></pre></div>
+		</div>
+	</section>
 </main>
 
-<footer id="cmdline" class="cmdline"><span id="mode">INSERT</span><span id="pending"></span><input id="cmd" spellcheck="false" autocomplete="off"><span id="message"></span></footer>
+<div id="problems" class="problems"></div>
+<footer id="cmdline" class="cmdline"><span id="mode"></span><span id="pending"></span><input id="cmd" spellcheck="false" autocomplete="off"></footer>
 
-<div id="prompt" class="prompt" hidden>
-	<input id="prompt-input" spellcheck="false" autocomplete="off">
-	<ul id="prompt-list"></ul>
-	<div class="dim" id="prompt-hint"></div>
-</div>
 <div id="ghost" class="ghost" hidden></div>
 <div id="dropmark" class="dropmark" hidden></div>
 <div id="toast" class="toast" hidden></div>
 <dialog id="helpbox">
 	<h2>keys</h2>
 	<table class="keys">
-		<tr><th colspan="2">anywhere</th></tr>
+		<tr><th colspan="2">text</th></tr>
+		<tr><td>just type</td><td>the other side follows: it is the same tree</td></tr>
 		<tr><td><kbd>ctrl</kbd> <kbd>z</kbd> / <kbd>ctrl</kbd> <kbd>shift</kbd> <kbd>z</kbd></td><td>undo / redo</td></tr>
-		<tr><th colspan="2">tree (click it first)</th></tr>
+		<tr><th colspan="2">outline (click it first)</th></tr>
 		<tr><td><kbd>j</kbd> <kbd>k</kbd> or arrows</td><td>next / previous node</td></tr>
-		<tr><td><kbd>h</kbd> <kbd>l</kbd></td><td>parent / first child</td></tr>
-		<tr><td><kbd>J</kbd> <kbd>K</kbd></td><td>move the node down / up in its list</td></tr>
-		<tr><td><kbd>&lt;</kbd> <kbd>&gt;</kbd></td><td>move out of / into the node before it</td></tr>
-		<tr><td><kbd>x</kbd> <kbd>dd</kbd></td><td>delete (a value becomes a hole <code>_hole</code>)</td></tr>
-		<tr><td><kbd>yy</kbd> <kbd>p</kbd></td><td>copy / paste after the selection</td></tr>
-		<tr><td><kbd>o</kbd> <kbd>O</kbd></td><td>insert after / before: pick a node kind</td></tr>
-		<tr><td><kbd>enter</kbd> <kbd>i</kbd></td><td>edit a name or number; fill a hole with text or a node</td></tr>
+		<tr><td><kbd>h</kbd> <kbd>l</kbd></td><td>fold or go to the parent / unfold or go to the first child</td></tr>
 		<tr><td><kbd>space</kbd></td><td>fold / unfold</td></tr>
-		<tr><td><kbd>/</kbd></td><td>find a node by kind or name</td></tr>
-		<tr><th colspan="2">mouse</th></tr>
-		<tr><td>drag a node</td><td>move it; a line shows where it will land, and only places that take it show one. Dropping on a value replaces it (and swaps when it fits)</td></tr>
-		<tr><td>drag from the left bar</td><td>new node</td></tr>
+		<tr><td><kbd>enter</kbd></td><td>go to the text</td></tr>
+		<tr><td>drag a node</td><td>move it: a line shows where it lands, and only places that take it show one</td></tr>
 		<tr><th colspan="2">diagram</th></tr>
-		<tr><td>drag a box onto a row</td><td>put it in that field (a list takes it at the end); onto another box, beside it</td></tr>
-		<tr><td><kbd>+</kbd> on a row</td><td>add a node to that field</td></tr>
-		<tr><td>drag the paper, <kbd>ctrl</kbd> + wheel</td><td>move around, zoom</td></tr>
-		<tr><td>double click</td><td>edit a name or number</td></tr>
-		<tr><td>drag a number</td><td>change it (hold <kbd>shift</kbd> to move it instead)</td></tr>
+		<tr><td>click a box</td><td>select it; the text goes to it</td></tr>
+		<tr><td>double click a box (overview)</td><td>open the declaration: its tree, one box a node</td></tr>
+		<tr><td>drag the paper, wheel</td><td>move around, zoom</td></tr>
 		<tr><th colspan="2">text, vim on</th></tr>
 		<tr><td><kbd>hjkl</kbd> <kbd>w</kbd> <kbd>b</kbd> <kbd>e</kbd> <kbd>0</kbd> <kbd>$</kbd> <kbd>gg</kbd> <kbd>G</kbd> <kbd>{</kbd> <kbd>}</kbd> <kbd>%</kbd></td><td>motions, with counts</td></tr>
 		<tr><td><kbd>d</kbd> <kbd>c</kbd> <kbd>y</kbd> + motion or <kbd>iw</kbd> <kbd>i(</kbd> <kbd>i"</kbd></td><td>operators</td></tr>
-		<tr><td><kbd>:view rust</kbd> <kbd>:tree</kbd> <kbd>:blocks</kbd> <kbd>:text</kbd> <kbd>:split</kbd></td><td>switch syntax or layout</td></tr>
+		<tr><td><kbd>:view rust</kbd> <kbd>:show diagram</kbd> <kbd>:c89</kbd></td><td>switch syntax or what is shown</td></tr>
 	</table>
 	<form method="dialog"><button>close</button></form>
 </dialog>
 
 <script src="../examples.js"></script>
 <script src="../func.js"></script>
+<script src="dagre.min.js"></script>
+<script src="panzoom.min.js"></script>
 <script src="core.js"></script>
 <script src="views.js"></script>
 <script src="vim.js"></script>
@@ -109,6 +105,6 @@
 <script src="diagram.js"></script>
 <script src="map.js"></script>
 <script src="app.js"></script>
-<p class="inspired">Credits: <a href="https://odin-lang.org">Odin</a> (Ginger Bill) for the language and its checker; <a href="https://dion.systems">Dion Systems</a> (Ryan Fleury, Allen Webster) for a program being a structure, not text; <a href="https://hazel.org">Hazel</a> (Cyrus Omar and group) for typed holes and structure editing; Jai (Jonathan Blow), Zig (Andrew Kelley) and Nim (Andreas Rumpf) for macros in the same language.</p>
+<p class="inspired">Credits: <a href="https://odin-lang.org">Odin</a> (Ginger Bill) for the language and its checker; <a href="https://dion.systems">Dion Systems</a> (Ryan Fleury, Allen Webster) for a program being a structure, not text; <a href="https://hazel.org">Hazel</a> (Cyrus Omar and group) for typed holes and structure editing; Jai (Jonathan Blow), Zig (Andrew Kelley) and Nim (Andreas Rumpf) for macros in the same language. Diagram: <a href="https://github.com/dagrejs/dagre">dagre</a> and <a href="https://github.com/anvaka/panzoom">panzoom</a>.</p>
 </body>
 </html>

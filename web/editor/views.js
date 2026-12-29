@@ -1,31 +1,19 @@
-// How a node looks, apart from any syntax, and the registry of custom views.
+// How a node looks, apart from any syntax, and the custom views of the outline.
 //
-// A custom view is a plain object. It says which nodes it takes and gives their HTML; whatever it shows is still the tree,
-// so a click, a drag or a value typed into it is an edit of the tree like any other:
+// A custom view is a plain object: it says which nodes it takes and gives their HTML. The program says which one to use, in its own
+// metadata: `#view("table", "Waypoints") waypoints :: [..]{..}` in front of a declaration makes the outline show it as a table. The
+// directive changes nothing in the program; every syntax prints it, so the choice travels with the code. Views only show.
 //
 //     FuncViews.register({
-//         name: "swatch",
-//         match(doc, row) { return doc.kindName(row) === "literal" && doc.atom(doc.children[row][0]) === "Color"; },
-//         render(doc, row, ctx) { return `<span class="n" data-uid="${doc.uid(row)}" data-view="swatch">…</span>`; },
-//         handle(type, event, element, ctx) { ... ctx.setAtom(uid, "255") ... },   // optional; return true to claim a gesture
+//         name: "table",
+//         match(doc, row) { return doc.kindName(row) === "directive" && ... },
+//         render(doc, row, ctx) { return `<div class="n" data-uid="${doc.uid(row)}">…</div>`; },
 //     });
-//
-// `ctx.child(row)` is the usual look of any node, so a view can nest the others (a table's cells are nodes).
 (function (root) {
 	const views = [];
 
-	function register(view) {
-		if (view.enabled === undefined) view.enabled = true;
-		views.push(view);
-		return view;
-	}
-	function find(doc, row) {
-		for (let index = views.length - 1; index >= 0; index--) {
-			if (views[index].enabled && views[index].match(doc, row)) return views[index];
-		}
-		return null;
-	}
-	function named(name) { return views.find((view) => view.name === name); }
+	function register(view) { views.push(view); return view; }
+	function find(doc, row) { return views.find((view) => view.match(doc, row)) || null; }
 
 	// ---- what a kind is called and coloured ----
 
@@ -55,32 +43,7 @@
 		return "misc";
 	}
 
-	// ---- templates: how a node reads in blocks, `{field}` for what it holds, `‹...›` dropped when a field in it is empty ----
-
-	const BINARY = { add: "+", sub: "-", mul: "×", div: "÷", mod: "%", eq: "==", ne: "≠", lt: "<", le: "≤", gt: ">", ge: "≥", and: "and", or: "or", in: "in", bit_or: "|", bit_and: "&", bit_xor: "~", shl: "<<", shr: ">>" };
-	const TEMPLATES = {
-		call: "{function}({arguments})", select: "{base}.{name}", index: "{base}[{index}]", deref: "{operand}^",
-		slice_of: "{base}[{low}:{high}]", or_return: "{operand} or_return", neg: "-{operand}", not: "not {operand}", bit_not: "~{operand}",
-		address: "&amp;{operand}", literal: "{type}{{elements}}", field: "{name} = {value}", id: "{name}", int: "{value}", float: "{value}",
-		str: "“{value}”", char: "‘{value}’", type: "{name}", poly: "${name}", caller: "`{name}", pointer: "^{element}", slice: "[]{element}",
-		array: "[{length}]{element}", soa_array: "#soa[{length}]{element}", dynamic_array: "[dynamic]{element}", map_type: "map[{key}]{value}",
-		variadic: "..{element}", tuple_type: "({types})", tuple: "{first}, {second}‹, {rest}›", proc_type: "proc({parameters})‹ → {result}›",
-		param: "{name}: {type}", member: "{name}‹ = {value}›", qualified_type: "{package}.{name}", generic_type: "{name}({arguments})",
-		proc_literal: "fn({parameters})‹ → {result}›",
-		// statements that fit on one line
-		var: "{name} := {value}", typed_var: "{name}: {type}‹ = {value}›", const: "{name} :: {value}", multi_var: "{names} := {value}",
-		assign: "{target} = {value}", multi_assign: "{targets} = {value}", add_assign: "{target} += {value}", sub_assign: "{target} -= {value}",
-		mul_assign: "{target} *= {value}", div_assign: "{target} /= {value}", return: "‹{value}›", expr: "{expression}", defer: "{statement}",
-		break: "", continue: "", import: "‹{alias} ›{path}", alias: "{name} :: {type}", distinct: "{name} :: {base}", bit_set: "{name} :: {element}",
-	};
-	for (const [name, symbol] of Object.entries(BINARY)) TEMPLATES[name] = `{left} <span class="sym">${symbol.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</span> {right}`;
-
-	// the fields that make a node a box: what goes below its header, one item to a line
-	const VERTICAL = new Set(["statements", "declarations", "body", "then", "otherwise", "fields", "members", "variants", "cases"]);
-	// a statement that is a single line even though a template can say it (a `let` is not a box)
-	const LINE_KINDS = new Set(["var", "typed_var", "const", "multi_var", "assign", "multi_assign", "add_assign", "sub_assign", "mul_assign", "div_assign", "return", "expr", "defer", "break", "continue", "import", "alias", "distinct", "bit_set", "param", "member", "directive"]);
-
-	// ---- built-in views ----
+	// ---- looking into the tree ----
 
 	const child = (doc, row, name) => {
 		const fields = doc.schema.kinds[doc.kind(row)].fields;
@@ -88,17 +51,42 @@
 	};
 	const items = (doc, row, name) => doc.children[row].filter((kid) => doc.schema.kinds[doc.kind(row)].fields[doc.field(kid)].name === name);
 	const isKind = (doc, row, name) => row >= 0 && doc.kindName(row) === name;
+	const sourceOf = (doc, row) => doc.text.slice(doc.indexOfByte(doc.start(row)), doc.indexOfByte(doc.end(row)));
 
-	// an array of records as a table: a row per record, a column per field
+	// the directives in front of a declaration, outermost first
+	function directives(doc, row) {
+		const found = [];
+		for (let at = row; isKind(doc, at, "directive"); at = child(doc, at, "target")) {
+			found.push({ row: at, name: doc.atom(at), arguments: items(doc, at, "arguments").map((argument) => doc.atom(argument)) });
+		}
+		return found;
+	}
+	// the first array literal of records inside a node
+	function recordsIn(doc, row) {
+		if (row < 0) return -1;
+		if (isKind(doc, row, "literal")) {
+			const rows = items(doc, row, "elements");
+			if (rows.length >= 1 && rows.every((kid) => isKind(doc, kid, "literal"))) return row;
+		}
+		for (const kid of doc.children[row]) { const found = recordsIn(doc, kid); if (found >= 0) return found; }
+		return -1;
+	}
+
+	// ---- built-in views ----
+
+	// `#view("table")` in front of a declaration that holds an array of records: a row for each record, a column for each field
 	register({
 		name: "table",
 		match(doc, row) {
-			if (!isKind(doc, row, "literal")) return false;
-			const rows = items(doc, row, "elements");
-			return rows.length >= 2 && rows.every((kid) => isKind(doc, kid, "literal"));
+			if (!isKind(doc, row, "directive")) return false;
+			const mark = directives(doc, row).find((one) => one.name === "view" && one.arguments[0] === "table");
+			return !!mark && recordsIn(doc, child(doc, mark.row, "target")) >= 0;
 		},
 		render(doc, row, ctx) {
-			const rows = items(doc, row, "elements");
+			const mark = directives(doc, row).find((one) => one.name === "view");
+			const declaration = doc.children[mark.row].length ? child(doc, mark.row, "target") : -1;
+			const records = recordsIn(doc, declaration);
+			const rows = items(doc, records, "elements");
 			const columns = [];
 			const cellsOf = rows.map((record) => {
 				const cells = new Map();
@@ -110,97 +98,17 @@
 				});
 				return cells;
 			});
-			const typeRow = child(doc, rows[0], "type");
 			const head = columns.map((key) => `<th>${ctx.esc(key.startsWith("#") ? "" : key)}</th>`).join("");
 			const body = rows.map((record, index) => {
-				const cells = columns.map((key) => `<td>${cellsOf[index].has(key) ? ctx.child(cellsOf[index].get(key)) : ""}</td>`).join("");
-				return `<tr class="n" data-uid="${doc.uid(record)}"><td class="grip own" title="drag to move the row">⋮⋮</td>${cells}</tr>`;
+				const cells = columns.map((key) => `<td>${cellsOf[index].has(key) ? ctx.esc(sourceOf(doc, cellsOf[index].get(key))) : ""}</td>`).join("");
+				return `<tr class="n" data-uid="${doc.uid(record)}"><td class="num">${index + 1}</td>${cells}</tr>`;
 			}).join("");
-			const title = typeRow >= 0 ? ctx.esc(doc.atom(typeRow)) : "";
-			return `<table class="tbl n" data-uid="${doc.uid(row)}" data-view="table"><thead><tr><th class="own">${title}</th>${head}</tr></thead>` +
-				`<tbody>${body}</tbody><tfoot><tr><td class="add" colspan="${columns.length + 1}" data-act="add-row" title="copy the last row">+ row</td></tr></tfoot></table>`;
-		},
-		handle(type, event, element, ctx) {
-			if (type !== "click" || !event.target.closest("[data-act=add-row]")) return false;
-			const rows = items(ctx.doc, ctx.row, "elements");
-			ctx.apply(() => ctx.doc.duplicate(ctx.doc.uid(rows[rows.length - 1])));
-			return true;
+			const caption = mark.arguments[1] || doc.atom(declaration) || "";
+			const meta = `#view(${mark.arguments.map((argument) => JSON.stringify(argument)).join(", ")})`;
+			return `<div class="n card" data-uid="${doc.uid(row)}"><div class="own row"><span class="chip c-decl">table</span> <b>${ctx.esc(caption)}</b> <span class="meta" title="the metadata in the program that chose this view">${ctx.esc(meta)}</span></div>` +
+				`<table class="tbl"><thead><tr><th></th>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
 		},
 	});
 
-	// Color{255, 128, 0} with a colour picker beside it
-	const COLOR_TYPES = /^(Color|Colour|Rgb|Rgba|RGB|RGBA)$/;
-	const colorChannels = (doc, row) => {
-		const typeRow = child(doc, row, "type");
-		if (typeRow < 0 || !COLOR_TYPES.test(doc.atom(typeRow))) return null;
-		const elements = items(doc, row, "elements").map((kid) => (isKind(doc, kid, "field") ? child(doc, kid, "value") : kid));
-		if (elements.length < 3 || elements.length > 4 || !elements.every((kid) => isKind(doc, kid, "int"))) return null;
-		return elements;
-	};
-	register({
-		name: "color",
-		match(doc, row) { return isKind(doc, row, "literal") && colorChannels(doc, row) !== null; },
-		render(doc, row, ctx) {
-			const channels = colorChannels(doc, row).map((kid) => Math.max(0, Math.min(255, parseInt(doc.atom(kid), 10) || 0)));
-			const hex = "#" + channels.slice(0, 3).map((value) => value.toString(16).padStart(2, "0")).join("");
-			return `<span class="n pill c-lit" data-uid="${doc.uid(row)}" data-view="color">` +
-				`<input type="color" class="swatch" value="${hex}" data-view="color" data-uid="${doc.uid(row)}" title="pick a colour">${ctx.plain(row)}</span>`;
-		},
-		handle(type, event, element, ctx) {
-			if (type !== "change" || element.type !== "color") return false;
-			const channels = colorChannels(ctx.doc, ctx.row).map((kid) => ctx.doc.uid(kid));
-			const hex = element.value;
-			ctx.apply(() => ctx.doc.group(() => {
-				for (let index = 0; index < 3; index++) ctx.doc.setAtom(channels[index], String(parseInt(hex.slice(1 + index * 2, 3 + index * 2), 16)));
-				return 0;
-			}));
-			return true;
-		},
-	});
-
-	// a number you can drag sideways to change
-	register({
-		name: "number",
-		match(doc, row) { return isKind(doc, row, "int") || isKind(doc, row, "float"); },
-		render(doc, row, ctx) {
-			return `<span class="n pill c-lit" data-uid="${doc.uid(row)}" data-view="number"><span class="a num scrub own" data-edit data-view="number" data-uid="${doc.uid(row)}" title="drag to change · shift-drag to move · double click to type">${ctx.esc(doc.atom(row))}</span></span>`;
-		},
-		handle(type, event, element, ctx) {
-			if (type !== "pointerdown" || event.shiftKey || event.button !== 0 || !element.classList.contains("scrub")) return false;
-			const doc = ctx.doc;
-			const uid = ctx.uid;
-			const isFloat = isKind(doc, ctx.row, "float");
-			const start = parseFloat(doc.atom(ctx.row)) || 0;
-			const originX = event.clientX;
-			let moved = false;
-			const move = (next) => {
-				const steps = Math.round((next.clientX - originX) / 4);
-				if (!moved && Math.abs(next.clientX - originX) < 4) return;
-				moved = true;
-				const value = isFloat ? (start + steps * 0.1).toFixed(1) : String(Math.round(start + steps));
-				if (value !== doc.atom(doc.rowOfUid(uid))) ctx.apply(() => doc.setAtom(uid, value), true);
-			};
-			const done = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", done); };
-			addEventListener("pointermove", move);
-			addEventListener("pointerup", done);
-			return true;
-		},
-	});
-
-	// true and false as a switch
-	register({
-		name: "bool",
-		match(doc, row) { return isKind(doc, row, "id") && (doc.atom(row) === "true" || doc.atom(row) === "false"); },
-		render(doc, row) {
-			const on = doc.atom(row) === "true";
-			return `<span class="n pill c-name" data-uid="${doc.uid(row)}" data-view="bool"><span class="switch own ${on ? "on" : ""}" data-view="bool" data-uid="${doc.uid(row)}" title="${on ? "true" : "false"}"></span>${on ? "true" : "false"}</span>`;
-		},
-		handle(type, event, element, ctx) {
-			if (type !== "click" || !element.classList.contains("switch")) return false;
-			ctx.apply(() => ctx.doc.setAtom(ctx.uid, ctx.doc.atom(ctx.row) === "true" ? "false" : "true"));
-			return true;
-		},
-	});
-
-	root.FuncViews = { register, find, named, views, label, category, TEMPLATES, VERTICAL, LINE_KINDS, child, items };
+	root.FuncViews = { register, find, label, category };
 })(typeof window !== "undefined" ? window : globalThis);

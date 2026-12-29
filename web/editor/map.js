@@ -65,7 +65,8 @@
 				context.strokeStyle = colour;
 				context.strokeRect(rect.x + 1, rect.y + 1, Math.max(rect.w - 2, 1), Math.max(rect.h - 2, 1));
 			}
-			document.getElementById("map-note").textContent = doc.n + " nodes";
+			const note = document.getElementById("show-note");
+			if (note) note.textContent = doc.n + " nodes";
 		}
 
 		// slice the rectangle along its longer side, a share to each child by the size of what is under it

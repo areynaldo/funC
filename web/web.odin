@@ -67,7 +67,7 @@ list_syntaxes :: proc "c" () -> int {
 	return len(result)
 }
 
-// Read `source` in the view `from` and write it in the view `to`, or as C89 when `to` is "c89" (the C view is "c"). Returns 0 when
+// Read `source` in the view `from` and write it in the view `to`, or as C89 when `to` is "c89" (the C view is "c"), or with its macros "expanded", or its loops "unrolled". Returns 0 when
 // the source was fine, the number of problems otherwise (the answer is still there if there is a tree)
 @(export)
 convert :: proc "c" (source_pointer: [^]u8, source_length: int, from_pointer: [^]u8, from_length: int, to_pointer: [^]u8, to_length: int) -> int {
@@ -94,7 +94,12 @@ convert :: proc "c" (source_pointer: [^]u8, source_length: int, from_pointer: [^
 		free_all(context.temp_allocator)
 		return len(problems)
 	}
-	writer := lang.find_syntax(to)
+	// two displays of the same tree, written in the view it was read in: macros expanded, and loops written out
+	writer := to == "expanded" || to == "unrolled" ? reader : lang.find_syntax(to)
+	if to == "expanded" || to == "unrolled" {
+		if root != 0 do root = lang.expand_macros(&tree, root, &diagnostics)
+		if to == "unrolled" && root != 0 do root = lang.unroll_loops(&tree, root)
+	}
 	if writer == nil {
 		set_result("", fmt.tprintf("0:0: no view named %q", to))
 		return 1
