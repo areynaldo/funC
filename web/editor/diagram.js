@@ -1,17 +1,22 @@
-// The diagram: the program as boxes and arrows, at two levels of abstraction. Reading only: the text is where you write.
+// The diagram: the program as boxes and arrows. Reading only: the text is where you write.
 //
-//   Overview     the declarations as in a UML class diagram: a box for each struct, enum, union, proc and constant, with its fields or
-//                its signature in compartments. An arrow from a struct to the type a field holds (solid), from a procedure to the
-//                types it takes and the procedures it calls (dashed). Metadata like `#view("table")` shows as a stereotype.
-//   Declaration  the tree of one declaration, a box for each node, opened to a readable depth; click a ▸ to open more.
+//   Overview  the declarations as in a UML class diagram, at three degrees of detail:
+//               names        a box for each declaration and the arrows between them
+//               signatures   its fields, or its parameters and result
+//               statements   a procedure's statements written inside its box, blocks nested
+//             Zoom in and the detail follows (Auto), or pick it. Arrows: a struct to the type a field holds (solid), a procedure to the
+//             types it takes and the procedures it calls (dashed); each kind can be hidden. Metadata like `#view("table")` shows as a
+//             stereotype, comments as notes.
+//   AST       the whole tree of one declaration, a box for each node, opened to a readable depth; click a ▸ to open more.
 //
 // The layout is dagre's (a layered graph layout, about 100 KB) and the pan and zoom is panzoom's (about 30 KB); both are plain files
 // next to this one. Everything else is here: one string of HTML for the boxes, one SVG for the arrows.
 (function (root) {
 	const escapeHtml = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 	const { label, category } = FuncViews;
-	const CHAR = 7.3, LINE = 17, HEAD = 26, MOST_BOXES = 120;
+	const CHAR = 7.3, LINE = 17, HEAD = 26, MOST_BOXES = 120, MOST_STATEMENTS = 80;
 	const clip = (text, most) => (text.length > most ? text.slice(0, most - 1) + "…" : text);
+	const DETAILS = ["names", "signatures", "statements"];
 
 	class Diagram {
 		constructor(host, app) {
@@ -19,7 +24,10 @@
 			this.app = app;
 			this.doc = app.doc;
 			this.level = "overview";
-			this.focus = 0; // the uid of the declaration shown at the level Declaration
+			this.detail = 1;
+			this.auto = true; // the detail follows the zoom
+			this.show = { calls: true, types: true, notes: true };
+			this.focus = 0; // the uid of what the AST shows
 			this.collapsed = new Set();
 			this.expanded = new Set();
 			this.visible = false;
@@ -27,25 +35,29 @@
 			this.laidOut = "";
 			this.size = { width: 0, height: 0 };
 			host.innerHTML =
-				`<div class="dbar"><span class="seg"><button data-level="overview">Overview</button>` +
-				`<button data-level="statements">Statements</button>` +
-				`<button data-level="detail">AST</button></span><span class="crumbs" data-crumbs></span><span class="grow"></span>` +
+				`<div class="dbar"><span class="seg"><button data-level="overview">Overview</button><button data-level="detail">AST</button></span>` +
+				`<span class="seg only-overview">${DETAILS.map((name, index) => `<button data-detail="${index}">${name}</button>`).join("")}<button data-auto>auto</button></span>` +
+				`<span class="only-overview toggles">${Object.keys(this.show).map((name) => `<label><input type="checkbox" data-show="${name}" checked>${name}</label>`).join("")}</span>` +
+				`<span class="crumbs" data-crumbs></span><span class="grow"></span>` +
 				`<button data-zoom="out">−</button><button data-zoom="in">+</button><button data-zoom="fit">fit</button></div>` +
-				`<div class="dsurface"><div class="dcanvas"><svg class="dedges"></svg><div class="dnodes"></div></div></div>`;
+				`<div class="dsurface"><div class="dcanvas"><svg class="dedges"></svg><div class="dnodes"></div></div><div class="dmeasure"></div></div>`;
 			this.surface = host.querySelector(".dsurface");
 			this.canvas = host.querySelector(".dcanvas");
 			this.edges = host.querySelector(".dedges");
 			this.nodes = host.querySelector(".dnodes");
+			this.measure = host.querySelector(".dmeasure");
 			this.canvas.style.transformOrigin = "0 0";
 			this.zoom = panzoom(this.canvas, {
 				maxZoom: 3, minZoom: 0.05, smoothScroll: false, zoomDoubleClickSpeed: 1,
 				beforeMouseDown: (event) => !!event.target.closest(".dn, .sn"),
 			});
+			this.zoom.on("zoom", () => this.zoomed());
 			host.addEventListener("click", (event) => this.click(event));
+			host.addEventListener("change", (event) => this.change(event));
 			host.addEventListener("dblclick", (event) => this.doubleClick(event));
 		}
 
-		show(on) {
+		setVisible(on) {
 			this.visible = on;
 			if (on && this.stale) this.render();
 		}
@@ -64,7 +76,7 @@
 			return row > 0 ? row : -1;
 		}
 
-		// ---- the two levels, as a graph: boxes with a size, and arrows between them ----
+		// ---- the overview, as a graph: boxes with a size, and arrows between them ----
 
 		overviewGraph() {
 			const doc = this.doc;
@@ -81,35 +93,57 @@
 				}
 				if (target < 0 || doc.kindName(target) === "import" || doc.kindName(target) === "directive") continue;
 				const kind = doc.kindName(target);
-				const lines = this.compartment(target, kind);
 				const title = doc.atom(target) || label(kind);
 				const stereotype = [kind === "proc" ? "fn" : kind, ...stereotypes].join(", ");
-				const width = Math.max(120, ...lines.map((line) => line.length * CHAR + 20), (title.length + 2) * 8.2 + 20, (stereotype.length + 4) * 6.4 + 20);
-				const height = HEAD + 14 + (lines.length ? lines.length * LINE + 8 : 0);
-				const comments = doc.commentsOf(item), note = clip([...comments.before, comments.after].filter(Boolean).join(" "), 44);
-				const node = { id: String(doc.uid(item)), uid: doc.uid(item), row: target, kind, w: Math.max(width, note.length * 6 + 20), h: height + (note ? 18 : 0), title, stereotype, lines, note, cls: "c-" + category(doc, doc.kind(target)) };
+				const lines = this.detail >= 1 ? this.compartment(target, kind) : [];
+				const comments = this.show.notes ? doc.commentsOf(item) : { before: [], after: "" };
+				const note = clip([...comments.before, comments.after].filter(Boolean).join(" "), 44);
+				const body = this.detail >= 2 && kind === "proc" ? this.bodyHtml(target) : "";
+				const node = { id: String(doc.uid(item)), uid: doc.uid(item), row: target, kind, title, stereotype, lines, note, body, cls: "c-" + category(doc, doc.kind(target)) };
+				this.size_(node);
 				nodes.push(node);
 				if (doc.atom(target)) declarations.set(doc.atom(target), node);
 			}
 			const edges = [], seen = new Set();
-			const add = (from, to, text, dashed) => {
+			const add = (from, to, text, calls) => {
+				if (calls ? !this.show.calls : !this.show.types) return;
 				const key = from.id + ">" + to.id + ">" + text;
 				if (from === to || seen.has(key)) return;
 				seen.add(key);
-				edges.push({ from: from.id, to: to.id, label: text, dashed });
+				edges.push({ from: from.id, to: to.id, label: text, dashed: calls || from.kind === "proc" });
 			};
 			for (const node of nodes) {
 				// a type it names is a link; a name of a procedure inside the body is a call
 				const walk = (row, inBody, owner) => {
 					const kind = doc.kindName(row);
 					const own = kind === "param" || kind === "member" ? doc.atom(row) : owner;
-					if (kind === "type" && declarations.has(doc.atom(row))) add(node, declarations.get(doc.atom(row)), node.kind === "proc" ? "" : owner, node.kind === "proc");
+					if (kind === "type" && declarations.has(doc.atom(row))) add(node, declarations.get(doc.atom(row)), node.kind === "proc" ? "" : owner, false);
 					else if (kind === "id" && inBody && declarations.get(doc.atom(row))?.kind === "proc") add(node, declarations.get(doc.atom(row)), "calls", true);
 					for (const kid of doc.children[row]) walk(kid, inBody || this.fieldName(row, kid) === "body", own);
 				};
 				for (const kid of doc.children[node.row]) walk(kid, this.fieldName(node.row, kid) === "body", "");
 			}
 			return { nodes, edges, direction: "TB" };
+		}
+
+		// the html inside a box, and the size it needs: measured when it holds statements, counted otherwise
+		boxHtml(node) {
+			return `<div class="dh"><i>«${escapeHtml(node.stereotype)}»</i><b>${escapeHtml(node.title)}</b></div>` + (node.note ? `<div class="cm">${escapeHtml(node.note)}</div>` : "") +
+				(node.lines.length ? `<div class="dc">${node.lines.map((line) => `<div>${escapeHtml(line)}</div>`).join("")}</div>` : "") +
+				(node.body ? `<div class="dc flow">${node.body}</div>` : "");
+		}
+
+		size_(node) {
+			if (node.body) {
+				this.measure.innerHTML = `<div class="dn ${node.cls}" style="position:static;width:max-content">${this.boxHtml(node)}</div>`;
+				const box = this.measure.firstElementChild;
+				node.w = Math.ceil(box.offsetWidth) + 2;
+				node.h = Math.ceil(box.offsetHeight) + 2;
+				this.measure.innerHTML = "";
+				return;
+			}
+			node.w = Math.max(this.detail === 0 ? 80 : 120, ...node.lines.map((line) => line.length * CHAR + 20), (node.title.length + 2) * 8.2 + 20, (node.stereotype.length + 4) * 6.4 + 20, node.note.length * 6 + 20);
+			node.h = HEAD + 14 + (node.lines.length ? node.lines.length * LINE + 8 : 0) + (node.note ? 18 : 0);
 		}
 
 		// the lines under the name of a declaration
@@ -128,6 +162,35 @@
 			}
 			return this.doc.children[row].filter((kid) => ["param", "member", "field"].includes(this.doc.kindName(kid))).map((kid) => clip(named(kid), 40));
 		}
+
+		// the statements of a procedure, inline: a box for each with its code, blocks nested, an arrow down between neighbours
+		bodyHtml(proc) {
+			const body = this.child(proc, "body");
+			if (body < 0) return "";
+			let count = 0;
+			const flow = (row) => {
+				const doc = this.doc;
+				if (++count > MOST_STATEMENTS) return count === MOST_STATEMENTS + 1 ? `<div class="sl">…</div>` : "";
+				const nested = doc.children[row].filter((kid) => ["block", "else_if", "case"].includes(doc.kindName(kid)) || doc.schema.statement[doc.kind(kid)]);
+				let text = this.source(row);
+				if (nested.length) text = text.slice(0, Math.max(0, doc.indexOfByte(doc.start(nested[0])) - doc.indexOfByte(doc.start(row))));
+				text = clip(text.replace(/\s+/g, " ").replace(/\s*[{:]$/, "").trim(), 90);
+				let inside = "";
+				for (const kid of nested) {
+					if (doc.kindName(kid) === "block") {
+						if (this.fieldName(row, kid) === "otherwise") inside += `<div class="sl">else</div>`;
+						inside += doc.children[kid].map(flow).join("");
+					} else inside += flow(kid);
+				}
+				const comments = this.show.notes ? doc.commentsOf(row) : { before: [], after: "" };
+				const note = comments.before.length ? `<div class="cm">${comments.before.map(escapeHtml).join("<br>")}</div>` : "";
+				return `<div class="sn c-${category(doc, doc.kind(row))}" data-uid="${doc.uid(row)}">${note}<div class="sh"><span class="chip">${escapeHtml(label(doc.kindName(row)))}</span><code>${escapeHtml(text)}</code>` +
+					`${comments.after ? `<span class="cm">${escapeHtml(comments.after)}</span>` : ""}</div>${inside ? `<div class="sb">${inside}</div>` : ""}</div>`;
+			};
+			return this.doc.children[body].map(flow).join("");
+		}
+
+		// ---- the AST of one declaration or statement ----
 
 		detailGraph() {
 			const doc = this.doc;
@@ -166,56 +229,11 @@
 			return { nodes, edges, direction: "LR" };
 		}
 
-		// ---- the statements of one declaration: boxes with the code in them, blocks nested, an arrow down between neighbours ----
-
-		statementsRoot() {
-			const doc = this.doc;
-			let top = doc.rowOfUid(this.focus);
-			if (top < 0) { top = doc.children[0][0] ?? -1; if (top >= 0) this.focus = doc.uid(top); }
-			while (top >= 0 && doc.kindName(top) === "directive") top = this.child(top, "target");
-			return top;
-		}
-
-		// the box of a statement: its first line (up to where its blocks start) and, nested below, what is inside
-		flow(row) {
-			const doc = this.doc;
-			const nested = doc.children[row].filter((kid) => ["block", "else_if", "case"].includes(doc.kindName(kid)) || doc.schema.statement[doc.kind(kid)]);
-			let text = this.source(row);
-			if (nested.length) text = text.slice(0, Math.max(0, doc.indexOfByte(doc.start(nested[0])) - doc.indexOfByte(doc.start(row))));
-			text = clip(text.replace(/\s+/g, " ").replace(/\s*[{:]$/, "").trim(), 90);
-			let inside = "";
-			for (const kid of nested) {
-				if (doc.kindName(kid) === "block") {
-					if (this.fieldName(row, kid) === "otherwise") inside += `<div class="sl">else</div>`;
-					inside += doc.children[kid].map((statement) => this.flow(statement)).join("");
-				} else inside += this.flow(kid);
-			}
-			const comments = doc.commentsOf(row);
-			const note = comments.before.length ? `<div class="cm">${comments.before.map(escapeHtml).join("<br>")}</div>` : "";
-			return `<div class="sn c-${category(doc, doc.kind(row))}" data-uid="${doc.uid(row)}">${note}<div class="sh"><span class="chip">${escapeHtml(label(doc.kindName(row)))}</span><code>${escapeHtml(text)}</code>${comments.after ? `<span class="cm">${escapeHtml(comments.after)}</span>` : ""}</div>` +
-				(inside ? `<div class="sb">${inside}</div>` : "") + "</div>";
-		}
-
-		renderStatements() {
-			const top = this.statementsRoot();
-			this.edges.innerHTML = "";
-			this.nodes.innerHTML = top < 0 ? "" : `<div class="flow">${this.flow(top)}</div>`;
-			const flow = this.nodes.firstElementChild;
-			this.size = { width: flow ? flow.offsetWidth : 0, height: flow ? flow.offsetHeight : 0 };
-			this.canvas.style.width = this.size.width + "px";
-			this.canvas.style.height = this.size.height + "px";
-			this.updateBar();
-			this.markSelection(this.app.selectedRow());
-			const key = "statements:" + this.focus;
-			if (key !== this.laidOut) { this.laidOut = key; this.fit(); }
-		}
-
 		// ---- drawing ----
 
 		render() {
 			if (!this.visible || this.doc.n === 0) { this.stale = true; return; }
 			this.stale = false;
-			if (this.level === "statements") return this.renderStatements();
 			const graph = this.level === "overview" ? this.overviewGraph() : this.detailGraph();
 			const layout = new dagre.graphlib.Graph({ multigraph: true });
 			const down = graph.direction === "TB";
@@ -228,8 +246,7 @@
 			let boxes = "";
 			for (const node of graph.nodes) {
 				const place = layout.node(node.id);
-				const inside = node.flat ? node.html : `<div class="dh"><i>«${escapeHtml(node.stereotype)}»</i><b>${escapeHtml(node.title)}</b></div>` + (node.note ? `<div class="cm">${escapeHtml(node.note)}</div>` : "") +
-					(node.lines.length ? `<div class="dc">${node.lines.map((line) => `<div>${escapeHtml(line)}</div>`).join("")}</div>` : "");
+				const inside = node.flat ? node.html : this.boxHtml(node);
 				boxes += `<div class="dn ${node.cls}${node.flat ? " flat" : ""}"${node.tip ? ` title="${escapeHtml(node.tip)}"` : ""} data-uid="${node.uid}" style="left:${(place.x - node.w / 2).toFixed(1)}px;top:${(place.y - node.h / 2).toFixed(1)}px;width:${node.w}px;height:${node.h}px">${inside}</div>`;
 			}
 			let paths = `<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9" fill="none" stroke="currentColor" stroke-width="1.4"/></marker></defs>`;
@@ -252,16 +269,19 @@
 			this.canvas.style.height = this.size.height + "px";
 			this.updateBar();
 			this.markSelection(this.app.selectedRow());
-			// a new picture is fitted; the same picture after an edit stays where the person put it
+			// a new picture is fitted; the same picture after an edit or a change of detail stays where the person put it
 			const key = this.level + ":" + (this.level === "detail" ? this.focus : "");
 			if (key !== this.laidOut) { this.laidOut = key; this.fit(); }
 		}
 
 		updateBar() {
 			const doc = this.doc;
+			this.host.querySelector(".dbar").dataset.mode = this.level;
 			for (const button of this.host.querySelectorAll("[data-level]")) button.classList.toggle("on", button.dataset.level === this.level);
-			const row = this.level !== "overview" ? doc.rowOfUid(this.focus) : -1;
-			this.host.querySelector("[data-crumbs]").innerHTML = `<a data-level="overview">${escapeHtml(doc.atom(0) || "file")}</a>` + (row >= 0 ? ` › <b>${escapeHtml(doc.atom(row) || label(doc.kindName(row)))}</b>` : "");
+			for (const button of this.host.querySelectorAll("[data-detail]")) button.classList.toggle("on", !this.auto && Number(button.dataset.detail) === this.detail);
+			this.host.querySelector("[data-auto]").classList.toggle("on", this.auto);
+			const row = this.level === "detail" ? doc.rowOfUid(this.focus) : -1;
+			this.host.querySelector("[data-crumbs]").innerHTML = row >= 0 ? `<a data-level="overview">${escapeHtml(doc.atom(0) || "file")}</a> › <b>${escapeHtml(doc.atom(row) || label(doc.kindName(row)))}</b>` : (this.auto ? DETAILS[this.detail] : "");
 		}
 
 		fit() {
@@ -273,13 +293,44 @@
 			this.zoom.moveTo(Math.max(0, (room.width - width * scale) / 2), Math.max(0, (room.height - height * scale) / 2));
 		}
 
+		// ---- the detail follows the zoom ----
+
+		zoomed() {
+			if (!this.auto || this.level !== "overview") return;
+			clearTimeout(this.zoomTimer);
+			this.zoomTimer = setTimeout(() => {
+				const scale = this.zoom.getTransform().scale;
+				const wanted = scale < 0.6 ? 0 : scale < 1.1 ? 1 : 2;
+				if (wanted !== this.detail) this.setDetail(wanted);
+			}, 180);
+		}
+
+		// draw again with another detail, keeping the box nearest the middle of the view where it was
+		setDetail(detail) {
+			this.detail = detail;
+			const view = this.surface.getBoundingClientRect();
+			const centre = { x: view.left + view.width / 2, y: view.top + view.height / 2 };
+			let best = null, away = Infinity;
+			for (const element of this.nodes.querySelectorAll(".dn")) {
+				const box = element.getBoundingClientRect();
+				const distance = Math.hypot(box.left + box.width / 2 - centre.x, box.top + box.height / 2 - centre.y);
+				if (distance < away) { away = distance; best = { uid: element.dataset.uid, x: box.left + box.width / 2 - centre.x, y: box.top + box.height / 2 - centre.y }; }
+			}
+			this.render();
+			const element = best && this.nodes.querySelector(`.dn[data-uid="${best.uid}"]`);
+			if (!element) return;
+			const box = element.getBoundingClientRect();
+			const transform = this.zoom.getTransform();
+			this.zoom.moveTo(transform.x - (box.left + box.width / 2 - centre.x - best.x), transform.y - (box.top + box.height / 2 - centre.y - best.y));
+		}
+
 		// ---- selection ----
 
-		// the node selected somewhere else: show it here (at the level Declaration, the declaration it is in)
+		// the node selected somewhere else: show it here (in the AST, the declaration it is in)
 		onSelect(row) {
 			if (!this.visible) return;
 			const top = row >= 0 ? this.topOf(row) : -1;
-			if (this.level !== "overview" && top >= 0 && !this.within(row, this.doc.rowOfUid(this.focus))) { this.focus = this.doc.uid(top); this.render(); return; }
+			if (this.level === "detail" && top >= 0 && !this.within(row, this.doc.rowOfUid(this.focus))) { this.focus = this.doc.uid(top); this.render(); return; }
 			this.markSelection(row);
 		}
 
@@ -288,14 +339,11 @@
 			return ancestor >= 0 && (row === ancestor || this.doc.inside(row, ancestor));
 		}
 
+		// the box of the node, or of the nearest one around it that has a box
 		markSelection(row) {
 			this.nodes.querySelectorAll(".sel").forEach((element) => element.classList.remove("sel"));
-			if (row < 0) return;
-			const doc = this.doc;
-			if (this.level === "overview") { const top = this.topOf(row); this.nodes.querySelector(`.dn[data-uid="${top >= 0 ? doc.uid(top) : -1}"]`)?.classList.add("sel"); return; }
-			// the box of the node, or of the nearest one around it that has a box
-			for (let at = row; at >= 0; at = doc.parent(at)) {
-				const element = this.nodes.querySelector(`[data-uid="${doc.uid(at)}"]`);
+			for (let at = row; at >= 0; at = this.doc.parent(at)) {
+				const element = this.nodes.querySelector(`[data-uid="${this.doc.uid(at)}"]`);
 				if (element) { element.classList.add("sel"); return; }
 			}
 		}
@@ -315,6 +363,9 @@
 		click(event) {
 			const level = event.target.closest("[data-level]");
 			if (level) return this.setLevel(level.dataset.level);
+			const detail = event.target.closest("[data-detail]");
+			if (detail) { this.auto = false; this.setDetail(Number(detail.dataset.detail)); return; }
+			if (event.target.closest("[data-auto]")) { this.auto = !this.auto; this.updateBar(); this.zoomed(); return; }
 			const zoom = event.target.closest("[data-zoom]");
 			if (zoom) {
 				const view = this.surface.getBoundingClientRect();
@@ -334,17 +385,26 @@
 			this.app.select(uid, "diagram");
 		}
 
-		// opening a box goes one level down: a declaration of the overview to its statements, a statement to its tree
+		change(event) {
+			const toggle = event.target.closest("[data-show]");
+			if (!toggle) return;
+			this.show[toggle.dataset.show] = toggle.checked;
+			this.setDetail(this.detail);
+		}
+
+		// opening a box shows its tree
 		doubleClick(event) {
 			const node = event.target.closest(".dn, .sn");
 			if (!node || this.level === "detail") return;
 			const uid = Number(node.dataset.uid);
 			this.app.select(uid, "diagram");
-			if (this.level === "statements") { this.focus = uid; this.level = "detail"; this.render(); } else this.setLevel("statements");
+			this.focus = uid;
+			this.level = "detail";
+			this.render();
 		}
 
 		setLevel(level) {
-			if (level !== "overview") {
+			if (level === "detail") {
 				const row = this.app.selectedRow();
 				const top = row >= 0 ? this.topOf(row) : -1;
 				if (top >= 0) this.focus = this.doc.uid(top);

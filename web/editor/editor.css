@@ -151,7 +151,8 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; ga
 .dn.flat .fold { font: 11px var(--sans); color: var(--dim); }
 .dn .tog { width: 10px; }
 /* the statements level: the code in boxes, blocks nested, an arrow down between neighbours */
-.flow { display: inline-block; padding: 20px; min-width: 260px; }
+.dn .flow { padding: 10px 12px; }
+.dn .flow > .sn:last-child { margin-bottom: 0; }
 .sn { position: relative; border: 1px solid var(--edge); background: var(--bg); margin: 0 0 16px; cursor: pointer; }
 .sn:not(:last-child)::after { content: "↓"; position: absolute; left: 12px; bottom: -16px; font: 12px/16px var(--sans); color: var(--dim); }
 .sn.sel { outline: 2px solid var(--fg); outline-offset: 2px; }
@@ -205,3 +206,8 @@ kbd { font: 12px var(--mono); border: 1px solid var(--edge); padding: 0 4px; bac
 .sn > .cm { padding: 2px 8px; border-bottom: 1px dotted var(--line); }
 .sh .cm { margin-left: auto; padding-left: 12px; }
 .dn > .cm { padding: 1px 8px; border-top: 1px dotted var(--line); }
+.dmeasure { position: absolute; left: -99999px; top: 0; visibility: hidden; }
+.dbar[data-mode=detail] .only-overview { display: none; }
+.toggles { display: inline-flex; gap: 0.6rem; }
+.toggles label { display: inline-flex; gap: 0.2rem; align-items: center; }
+.toggles input { margin: 0; }

@@ -183,7 +183,7 @@ main :: proc() {
 		$("map-box").hidden = name !== "map";
 		$("output").hidden = !OUTPUTS.has(name);
 		$("show-note").textContent = "";
-		diagram.show(name === "diagram");
+		diagram.setVisible(name === "diagram");
 		renderShown();
 		persist();
 	}
