@@ -21,6 +21,10 @@ funC print examples/fib.func rust         show it in another view
 funC c89 examples/fib.func out.c          compile it to C
 ```
 
+## VS Code
+
+A language server ([lsp/](lsp/)) and a VS Code extension ([editors/vscode/](editors/vscode/)). Open a `.func` file and a view opens beside it; **funC: Switch View Syntax…** changes the syntax. You get live diagnostics and highlighting for every syntax, including ones you write, and saving a view writes the tree back. Run `./install.ps1` to build and install it.
+
 More: [Reference](docs/REFERENCE.md) · [Design](DESIGN.md) · [Examples](examples/) · [C API](docs/C_API.md) · [Style](docs/STYLE.md)
 
 Tests: `odin test lang`, `backends/c89`, `meta`, `build`, `lsp`; `node web/check_views.js <folder>` checks every pair of views.
