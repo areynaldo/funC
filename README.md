@@ -27,7 +27,6 @@ funC has few ideas of its own. Most of what is good in it was someone else's fir
 - **[Dion Systems](https://dion.systems), Ryan Fleury and Allen Webster.** A program is a structure, not text: the tree is the source of truth and the editor shows whichever notation you like. The `.syntax` files, stable node identity and annotations on the tree follow from that.
 - **[Hazel](https://hazel.org), Cyrus Omar and the Hazel group** (*Live Functional Programming with Typed Holes*, POPL 2019). Typed holes: deleting a node leaves a hole instead of a broken program, so the tree stays well formed while you edit. The structure editor in `web/editor/` is built on that idea.
 - **[Jai](https://github.com/BSVino/JaiPrimer/blob/master/JaiPrimer.md), Jonathan Blow.** Metaprogramming in the same language: hygienic macros, `#run`-style compile-time work and `#meta` procedures that add declarations, with no second macro language and no string templates. **Zig** (Andrew Kelley) and **Nim** (Andreas Rumpf) hold the same line.
-- **rxi, Casey Muratori (Handmade Hero) and the data-oriented design of Mike Acton and Richard Fabian.** How the code is written: plain data, flat procedures, small steps (see `docs/STYLE.md`).
 - **Vim, Bram Moolenaar.** The editor's keys.
 
 Everything else is our own take on those ideas. Mistakes are ours, not theirs.
