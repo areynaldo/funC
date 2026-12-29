@@ -136,10 +136,22 @@ main :: proc() {
 
 	// ---- drawing the panes ----
 
+	// the output pane: the same program as the canonical tree or as the C89 it compiles to (only worked out while it is shown)
+	function renderOutput() {
+		if (app.layout !== "output") return;
+		const started = performance.now();
+		const result = language.convert(doc.text, doc.view, $("output-kind").value);
+		$("output-text").textContent = result.text || "";
+		$("output-problems").innerHTML = result.problems.map((line) => `<div class="bad">${escapeHtml(line)}</div>`).join("");
+		$("output-note").textContent = `${(performance.now() - started).toFixed(1)} ms`;
+	}
+	$("output-kind").addEventListener("change", renderOutput);
+
 	function redraw(textChanged) {
 		code.sync();
 		structure.render();
 		diagram.render();
+		renderOutput();
 		map.render();
 		renderInspector();
 		renderProblems();
@@ -207,6 +219,7 @@ main :: proc() {
 		$("main").className = "layout-" + layout;
 		for (const button of $("layout").children) button.classList.toggle("on", button.dataset.layout === layout);
 		diagram.show(layout === "diagram");
+		renderOutput();
 		map.render();
 	}
 	function setStyle(style) {
@@ -265,6 +278,7 @@ main :: proc() {
 		if (["text", "code"].includes(name)) return setLayout("code");
 		if (name === "split") return setLayout("split");
 		if (["diagram", "graph"].includes(name)) return setLayout("diagram");
+		if (["output", "c", "c89"].includes(name)) return setLayout("output");
 		if (["tree", "outline"].includes(name)) { setLayout("tree"); return setStyle("tree"); }
 		if (name === "blocks") { setLayout("tree"); return setStyle("blocks"); }
 		if (["w", "write", "wq", "x"].includes(name)) return app.say("saved in this browser");

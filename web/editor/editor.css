@@ -42,17 +42,22 @@ button:disabled { opacity: .35; cursor: default; }
 .status.bad { color: var(--bad); }
 
 /* the panes sit on the paper as sheets with a black edge */
-main { flex: 1; min-height: 0; display: grid; border: 1px solid var(--edge); background: var(--bg); grid-template-columns: 92px 1fr 1fr 0 260px; }
-main.layout-code { grid-template-columns: 92px 1fr 0 0 260px; }
-main.layout-tree { grid-template-columns: 92px 0 1fr 0 260px; }
-main.layout-diagram { grid-template-columns: 92px 0 0 1fr 260px; }
+main { flex: 1; min-height: 0; display: grid; border: 1px solid var(--edge); background: var(--bg); grid-template-columns: 92px 1fr 1fr 0 0 260px; }
+main.layout-code { grid-template-columns: 92px 1fr 0 0 0 260px; }
+main.layout-tree { grid-template-columns: 92px 0 1fr 0 0 260px; }
+main.layout-diagram { grid-template-columns: 92px 0 0 1fr 0 260px; }
+main.layout-output { grid-template-columns: 92px 1fr 0 0 1fr 260px; }
+#output { display: none; }
+main.layout-output #output { display: flex; }
+main.layout-output #structure, main.layout-output #diagram, main:not(.layout-output) #output,
 main.layout-code #structure, main.layout-code #diagram, main.layout-split #diagram, main.layout-tree #code, main.layout-tree #diagram,
 main.layout-diagram #code, main.layout-diagram #structure { display: none; }
 #palette { grid-column: 1; }
 #code { grid-column: 2; }
 #structure { grid-column: 3; }
 #diagram { grid-column: 4; }
-#side { grid-column: 5; }
+#output { grid-column: 5; }
+#side { grid-column: 6; }
 .pane { min-width: 0; min-height: 0; overflow: auto; border-right: 1px solid var(--edge); position: relative; }
 #structure:focus, .dscroll:focus { outline: none; box-shadow: inset 0 0 0 2px var(--fg); }
 
@@ -242,9 +247,18 @@ kbd { font: 12px var(--mono); border: 1px solid var(--edge); padding: 0 4px; bac
 .decl { content-visibility: auto; contain-intrinsic-size: auto 160px; }
 
 @media (max-width: 900px) {
-	main, main.layout-code, main.layout-tree, main.layout-diagram { grid-template-columns: 60px 1fr 0 0 0; }
-	main.layout-tree #structure, main.layout-diagram #diagram { grid-column: 2; }
+	main, main.layout-code, main.layout-tree, main.layout-diagram, main.layout-output { grid-template-columns: 60px 1fr 0 0 0 0; }
+	main.layout-tree #structure, main.layout-diagram #diagram, main.layout-output #output { grid-column: 2; }
+	main.layout-output #code { display: none; }
 	main.layout-split #structure, #side { display: none; }
 }
 
 .inspired { font: 12px var(--sans); color: var(--dim); margin: 6px 0 8px; }
+
+/* the output: what the program is as the canonical tree, or the C89 it compiles to */
+#output { flex-direction: column; overflow: hidden; }
+.obar { display: flex; gap: .6rem; align-items: center; padding: 4px 8px; border-bottom: 1px solid var(--edge); background: var(--soft); font: .8rem var(--sans); flex: none; }
+.obody { flex: 1; margin: 0; padding: 10px 12px 60px; overflow: auto; font: 13px/var(--line-height) var(--mono); tab-size: 4; white-space: pre; }
+.oprobs { flex: none; border-bottom: 1px solid var(--edge); font: 12px var(--sans); padding: 3px 8px; }
+.oprobs:empty { display: none; }
+.oprobs .bad { color: var(--bad); }

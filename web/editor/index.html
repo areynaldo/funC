@@ -22,6 +22,7 @@
 		<button data-layout="split" title="text and tree side by side">Split</button>
 		<button data-layout="tree" title="the tree only">Tree</button>
 		<button data-layout="diagram" title="boxes and arrows">Diagram</button>
+		<button data-layout="output" title="the canonical tree, or the C89 it compiles to">Output</button>
 	</span>
 	<span class="seg" id="style" role="group" aria-label="tree style">
 		<button data-style="tree" title="one node per line">Outline</button>
@@ -43,6 +44,11 @@
 	<section id="code" class="pane" aria-label="text"></section>
 	<section id="structure" class="pane" tabindex="0" aria-label="tree"></section>
 	<section id="diagram" class="pane" aria-label="diagram"></section>
+	<section id="output" class="pane" aria-label="output">
+		<div class="obar"><label>Show <select id="output-kind"><option value="c89">C89 (compiled)</option><option value="func">Canonical tree (.func)</option></select></label><span class="dim" id="output-note"></span></div>
+		<div class="oprobs" id="output-problems"></div>
+		<pre class="obody" id="output-text"></pre>
+	</section>
 	<aside id="side" class="side">
 		<div class="box"><div class="cap">map <span class="dim" id="map-note"></span></div><canvas id="map"></canvas></div>
 		<div class="box" id="inspector"></div>
