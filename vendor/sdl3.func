@@ -230,9 +230,9 @@
 
     (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_GL_CreateContext" (params (param "window" (pointer (type "SDL_Window")))) (type "SDL_GLContext")
         (block)))
-    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_GL_DestroyContext" (params (param "context" (type "SDL_GLContext"))) (type "bool")
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_GL_DestroyContext" (params (param "gl_context" (type "SDL_GLContext"))) (type "bool")
         (block)))
-    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_GL_MakeCurrent" (params (param "window" (pointer (type "SDL_Window"))) (param "context" (type "SDL_GLContext"))) (type "bool")
+    (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_GL_MakeCurrent" (params (param "window" (pointer (type "SDL_Window"))) (param "gl_context" (type "SDL_GLContext"))) (type "bool")
         (block)))
     (directive "foreign" (str "SDL3/SDL.h") (proc "SDL_GL_SwapWindow" (params (param "window" (pointer (type "SDL_Window")))) (type "bool")
         (block)))

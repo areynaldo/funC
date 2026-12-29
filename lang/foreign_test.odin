@@ -118,8 +118,8 @@ main :: proc() {
     SDL_Init(SDL_INIT_VIDEO)
     window := SDL_CreateWindow("hello", 640, 360, SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE)
     renderer := SDL_CreateRenderer(window, nil)
-    context := SDL_GL_CreateContext(window)
-    if context == nil {
+    gl_context := SDL_GL_CreateContext(window)
+    if gl_context == nil {
         return
     }
     event: SDL_Event
@@ -128,7 +128,7 @@ main :: proc() {
             return
         }
     }
-    SDL_GL_DestroyContext(context)
+    SDL_GL_DestroyContext(gl_context)
 }`, &project)
 	testing.expect_value(t, len(sdl), 0)
 
@@ -210,4 +210,77 @@ main :: proc() {
 		testing.expect(t, strings.contains(bad[1], "takes at least 1 argument"), bad[1])
 		testing.expect(t, strings.contains(bad[2], "C can't take"), bad[2])
 	}
+}
+
+@(test)
+import_aliases_keep_a_package_behind_its_name :: proc(t: ^testing.T) {
+	project := Project{}
+	// everything of the package is reached through the alias: procedures, constants and types, as a value or in a type
+	good := messages_of(`package main
+import rl "vendor:raylib"
+
+main :: proc() {
+    rl.InitWindow(100, 100, "hello")
+    c: rl.Color = rl.Color{1, 2, 3, 255}
+    rl.DrawRectangle(0, 0, 10, 10, rl.RED)
+    rl.ClearBackground(c)
+    colors := make([]rl.Color, 4)
+    rl.CloseWindow()
+}`, &project)
+	testing.expect_value(t, len(good), 0)
+
+	// the plain names are not in the file's scope any more
+	bare := messages_of(`package main
+import rl "vendor:raylib"
+
+main :: proc() {
+    InitWindow(100, 100, "hello")
+}`, &project)
+	testing.expect_value(t, len(bare), 1)
+	testing.expect(t, len(bare) == 1 && strings.contains(bare[0], "`InitWindow` is not defined"))
+
+	// ... so the file can have a `Color` of its own next to raylib's
+	own := messages_of(`package main
+import rl "vendor:raylib"
+
+Vector2 :: struct {x: f32, y: f32}
+
+main :: proc() {
+    own := Vector2{1, 2}
+    theirs := rl.Vector2{1, 2}
+}`, &project)
+	testing.expect(t, len(own) > 0 && strings.contains(own[0], "already defined"), "C has one namespace")
+
+	// a name the package doesn't have is reported with the package
+	missing := messages_of(`package main
+import rl "vendor:raylib"
+
+main :: proc() {
+    rl.InitWindo(100, 100, "hello")
+    x: rl.Colour
+}`, &project)
+	testing.expect_value(t, len(missing), 2)
+	testing.expect(t, len(missing) == 2 && strings.contains(missing[0], "package `rl` has no `InitWindo`"))
+
+	// a package has one name in a file
+	twice := messages_of(`package main
+import rl "vendor:raylib"
+import r "vendor:raylib"
+`, &project)
+	testing.expect_value(t, len(twice), 1)
+}
+
+@(test)
+imports_without_an_alias_still_come_in_flat :: proc(t: ^testing.T) {
+	project := Project{}
+	// no alias: the names are in scope as they always were, and the package's name reaches them too
+	messages := messages_of(`package main
+import "vendor:raylib"
+
+main :: proc() {
+    InitWindow(100, 100, "hello")
+    raylib.CloseWindow()
+    c := raylib.Color{1, 2, 3, 255}
+}`, &project)
+	testing.expect_value(t, len(messages), 0)
 }

@@ -19,6 +19,7 @@ errors: string // one problem per line, `line:column: message`
 
 main :: proc() {
 	lang.tree_init(&tree)
+	init_document()
 }
 
 @(export)

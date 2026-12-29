@@ -28,12 +28,46 @@ braces :: proc(generator: ^Generator, statements: []lang.Node_Id, prologue: ..st
 	close_scope(generator)
 }
 
+// What waits for the end of a block: a `defer`red statement, or the putting back of `context` (`restore`, the number
+// of the copy it was saved in) after the block assigned to it
+Deferred :: struct {
+	statement: lang.Node_Id,
+	restore:   int,
+}
+
 // the deferred statements from `mark` on, the latest first
 emit_defers :: proc(generator: ^Generator, mark: int) {
+	outer := generator.emitting_defers
+	generator.emitting_defers = true
+	defer generator.emitting_defers = outer
 	#reverse for deferred in generator.defers[mark:] {
+		if deferred.restore > 0 {
+			line(generator, "%s = funC_saved_context_%d;", context_variable(generator), deferred.restore)
+			continue
+		}
 		ignored := 0
-		statement(generator, deferred, &ignored)
+		statement(generator, deferred.statement, &ignored)
 	}
+}
+
+// `context.allocator = arena`: the context is the program's one, so the block that changes it saves it first and
+// puts it back when it ends, by any way out. What it calls meanwhile sees the change; what called it never does
+context_assignment :: proc(generator: ^Generator, target, new_value: lang.Node_Id, opened: ^int) {
+	if !generator.emitting_defers {
+		open_scope(generator)
+		generator.context_saves += 1
+		line(generator, "funC_Context funC_saved_context_%d = %s;", generator.context_saves, context_variable(generator))
+		opened^ += 1
+		append(&generator.defers, Deferred{restore = generator.context_saves})
+	}
+	line(generator, "%s = %s;", value(generator, target, true), value(generator, new_value, true))
+}
+
+// is the target `context`, or a field of it
+is_context :: proc(tree: ^lang.Tree, target: lang.Node_Id) -> bool {
+	target := target
+	for tree.nodes[target].kind == .Selector do target = lang.Node_Id(tree.nodes[target].slots[0])
+	return tree.nodes[target].kind == .Identifier && lang.atom_text(tree, tree.nodes[target].atom) == "context"
 }
 
 statement :: proc(generator: ^Generator, statement_node: lang.Node_Id, opened: ^int) {
@@ -60,7 +94,9 @@ statement :: proc(generator: ^Generator, statement_node: lang.Node_Id, opened: ^
 		block(generator, first)
 		generator.bounds_checks = saved
 	case .Assignment:
-		if map_type := map_element_target(tree, first); map_type != 0 {
+		if is_context(tree, first) {
+			context_assignment(generator, first, second, opened)
+		} else if map_type := map_element_target(tree, first); map_type != 0 {
 			base, key := lang.Node_Id(tree.nodes[first].slots[0]), lang.Node_Id(tree.nodes[first].slots[1])
 			line(generator, "%s(&%s, %s, %s);", map_function(generator, map_type, "set"), value(generator, base), value(generator, key, true), value(generator, second, true))
 		} else do line(generator, "%s = %s;", value(generator, first, true), value(generator, second, true))
@@ -99,7 +135,7 @@ statement :: proc(generator: ^Generator, statement_node: lang.Node_Id, opened: ^
 		emit_defers(generator, generator.continue_mark)
 		line(generator, "continue;")
 	case .Defer:
-		append(&generator.defers, first)
+		append(&generator.defers, Deferred{statement = first})
 	case .Return:
 		return_statement(generator, first)
 	case .ExpressionStatement:
@@ -126,7 +162,7 @@ local_variable :: proc(generator: ^Generator, declaration: lang.Node_Id) {
 		line(generator, "%s%s = %s;", c_type(generator, type), name, text)
 	} else {
 		#partial switch lang.underlying_kind(tree, type) {
-		case .Array, .Soa_Array, .Slice, .Dynamic_Array, .Map, .Allocator, .Struct, .Union, .Tuple:
+		case .Array, .Soa_Array, .Slice, .Dynamic_Array, .Map, .Allocator, .Context, .Struct, .Union, .Tuple:
 			generator.uses_string = true
 			line(generator, "%s%s;", c_type(generator, type), name)
 			line(generator, "memset(&%s, 0, sizeof %s);", name, name)

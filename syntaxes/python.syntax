@@ -21,12 +21,14 @@ type.f32 = float32
 type.f64 = float
 
 file   = 'package(' package:string ')' declarations*line
-import = 'import(' path:string ')'
+import = 'import(' [alias ' '] path:string ')'
 var    = 'var ' name ' = ' value
 assign = target ' = ' value
 proc   = 'def ' name '(' parameters*', ' ')' [' -> ' result] body
 param  = name ': ' type
 type   = name
+qualified_type = package '.' name
+generic_type = name '(' arguments*', ' ')'
 block  = ':' indent statements*line dedent
 expr   = expression
 if     = 'if ' condition then [newline 'else' otherwise]
@@ -64,8 +66,8 @@ typed_var = name ': ' type [' = ' value]
 const  = 'const ' name ' = ' value
 alias  = 'type ' name ' = ' type
 distinct = 'distinct ' name ' = ' base
-struct = 'class ' name ':' indent fields*line dedent
-union  = 'class ' name '(Union)' ':' indent variants*line dedent
+struct = 'class ' name ['(' parameters*', ' ')'] ':' indent fields*line dedent
+union  = 'class ' name ['(' parameters*', ' ')'] '(Union)' ':' indent variants*line dedent
 enum   = 'class ' name '(Enum)' ':' indent members*line dedent
 member = name [' = ' value]
 bit_set = 'bitset ' name ' = ' element

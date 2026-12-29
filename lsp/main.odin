@@ -322,7 +322,7 @@ publish :: proc(uri, text: string, diagnostics: []lang.Diagnostic, syntax: ^lang
 		if end <= start do end = start < len(text) && text[start] != '\n' ? start + 1 : start // underline one character
 		published[index] = {
 			range    = {lsp_position(text, start), lsp_position(text, end)},
-			severity = 1,
+			severity = diagnostic.severity == .Warning ? 2 : 1,
 			source   = "funC",
 			message  = lang.diagnostic_with_help(diagnostic, syntax),
 		}
@@ -394,6 +394,7 @@ update_document :: proc(uri: string, document: ^Document, text: string) {
 	reported := len(diagnostics)
 	lang.check(document.tree, program, &diagnostics) // still runs, for hover and completion
 	if reported > 0 do resize(&diagnostics, reported)
+	if reported == 0 do append(&diagnostics, ..document.tree.warnings[:]) // after the errors, as warnings
 	publish(uri, document.text, diagnostics[:], syntax_for_uri(uri))
 }
 

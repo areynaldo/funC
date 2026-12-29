@@ -90,7 +90,8 @@ Guiding rules:
 - [x] Name resolution over a flat scope stack (`lang/check.odin`): undefined names, duplicates, unknown packages and members, calling a non-procedure, argument counts, procedures used as values, calls used as values.
 - [x] Types (`int`, `bool`, `string`), typed parameters and results, every expression's type in `tree.types`. Errors for operands, conditions, assignments, arguments, returns, and a result missing on some path.
 - [ ] Use before declaration at file scope: variables are visible from where they're declared, unlike procedures.
-- [ ] Warnings (unused variables and imports) with a severity on `Diagnostic`.
+- [x] Warnings: `Diagnostic.severity`, kept in `tree.warnings` apart from the errors (so "no diagnostics" still means the program is fine). Unused local variables and unused imports (a flat import is used by anything of it that is used); not for `_names`, parameters, loop variables or generic instances. The CLI prints them after the errors, the language server publishes them as warnings.
+- [ ] More warnings: unused parameters and file-scope names, assignments that are never read, `#deprecated`.
 - [x] Packages written in funC: `import "vendor:name"` (lang/packages.odin), from `packages` folders in func.project or `vendor/` in the sources.
 - [ ] Move `core:fmt` out of `KNOWN_PACKAGES` into a package too (needs variadic procedures).
 
@@ -104,7 +105,8 @@ Guiding rules:
 - [x] Slice literals: the elements go in an array declared at the top of the procedure (C89), the slice points into it. `nil` is the empty slice.
 - [x] `[dynamic]T` with `append`, `pop`, `clear`, `len`, `cap`, `make`, `delete`, literals; indexing and slicing like a slice.
 - [x] `Allocator`: all zero is the heap; `arena_allocator`, `arena_reset`, `arena_destroy`; passed to `new`, `make`, `free`, `delete`.
-- [ ] Allocators written in funC (a procedure type for allocate and release), a `context` that carries the default one.
+- [x] `context` (`context.allocator`, `context.user_ptr`): what `new`, `make`, `free`, `delete`, `append` and maps use when given no allocator, and what a dynamic array or map that was never given one adopts when it first grows. One global in C; a block that assigns to it saves it and puts it back by any way out (the same list as `defer`). `heap_allocator()` is explicit now, not the zero allocator, and `context` is a reserved name.
+- [ ] Allocators written in funC (a procedure type for allocate and release), `context.temp_allocator`, a thread-local context.
 - [x] `reserve`, `resize`, `inject_at`, `ordered_remove`, `unordered_remove`, `append` of several values. Builtins are one table (`BUILTINS`: arity, `on_array`) shared by the checker and backends.
 - [ ] `append` of a slice (`append(&a, ..items)`).
 - [x] Directives: one node kind (`#assert(x)` alone, `#name(args) decl` attached), one registry (`DIRECTIVES`, `lang/directives.odin`). See [DESIGN.md](DESIGN.md).
@@ -120,7 +122,8 @@ Guiding rules:
 - [x] `funC build` and `funC run`: C89 -> zig/gcc/clang/tcc -> executable, with the project's `include`, `libs`, `sources`, `flags`, `cc`.
 - [x] Bindings: `vendor:sdl3`, `vendor:opengl` (1.1), `vendor:win32`, `vendor:vulkan` (instance), `rawptr`, foreign handles (`distinct rawptr`), hexadecimal literals, `nil` for `cstring`.
 - [x] Bindings: variadic C functions (`#foreign(...) #c_vararg printf :: proc(format: cstring) ...`, raylib's `TextFormat`), callbacks into C, raylib fonts (`LoadFont`, `DrawTextEx`, `MeasureTextEx`), clipboard, typed characters (`GetCharPressed`), more keys and window calls: what a text editor needs.
-- [ ] Qualified names and import aliases (`import rl "vendor:raylib"`, `rl.InitWindow`, `rl.Color`): a file package's declarations are merged flat and the import dropped, so each declaration needs its package recorded; `Import` needs a second atom (the alias) and each of the 12 syntaxes a spelling for it.
+- [x] Qualified names and import aliases (`import rl "vendor:raylib"`, `rl.InitWindow`, `rl.Color{...}`, `rl.Kind.Value`): `Import` has an optional alias child, `QualifiedType` is the type form, and `resolve_packages` tags each declaration with its package (`tree.packages`). A symbol knows its package: with an alias a name is reached only as `rl.Name` (and by the package's own code, which looks in its own package first); without one it is flat as before and `raylib.Name` works too. C has one namespace, so two non-`#foreign` declarations of one name are refused even from different packages. Unknown members name the package and the closest member.
+- [ ] A `core:` package still puts `name_` in front of what it declares (`strings_contains`); moving `strings` and `os` to tagged declarations would drop that convention.
 - [ ] Bindings: bigger coverage (SDL audio and gamepads, Vulkan devices and swapchains, GL 3+ through a loader), `#packed`, `#align`, platform conditions in a package. A header-to-binding generator (an Odin program that reads the header and writes the `.func`) is the way past hand-written coverage.
 - [ ] A text editor in funC as the next large test of the language: gap buffer or piece table, raylib font drawing, undo, a funC-written lexer for highlighting.
 - [ ] More directives: `#deprecated` (needs warning severity), `#link_name`, `#foreign`, `#packed`, `#align`, `#test`.
@@ -129,7 +132,8 @@ Guiding rules:
 - [x] `core:strings` and `core:os` (files, environment) written in funC in `vendor/`: a package imported as `core:name` is used as `name.member`, and its declarations carry `name_` in front.
 - [x] `funC test`: `#test` procedures with `expect` and `expect_equal`.
 - [x] Bindings are `.func` files (the canonical form) in `vendor/`.
-- [ ] Generic structs (`Pair :: struct($A, $B)`), explicit `$T: typeid` parameters, `where` clauses.
+- [x] Generic structs and unions (`Pair :: struct(A: typeid, B: typeid)`, `Buffer :: struct(N: int)`, `Maybe :: union(T: typeid)`; used as `Pair(i32, f32)`), after Odin's checker: instances are interned by (template, bindings), an instance links to its template, it is entered before its fields are resolved (so `next: ^Node(T)` works), a template has no type, instances are named as written (`Pair(i32, f32)`) and are `Pair__0` in C. A generic procedure can take `Pair($A, $B)` (matched by template, then argument by argument) and `Buffer($N)`. See `lang/check_generics.odin`.
+- [ ] Generic procedures with explicit `$T: typeid` parameters, `where` clauses, generic aliases (`Vec :: Pair(f32, f32)`), inferring `Pair{1, 2.5}`, more than 4 parameters.
 - [x] Named fields in literals (`Point{y = 1, x = 2}`, `FieldInit`), in any order; a literal helper per field order in C89.
 - [ ] `using`, implicit `.Member` selectors, enum names when printing.
 - [ ] Local constants and types, nested procedures, procedure literals.

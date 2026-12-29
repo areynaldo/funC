@@ -28,6 +28,7 @@ C_PRIMITIVES := #partial [lang.Type_Kind]string {
 	.CString = "const char *",
 	.RawPtr  = "void *",
 	.Allocator = "funC_Allocator ",
+	.Context = "funC_Context ",
 	.Bit_Set = "unsigned long ", // bit n is the enum member with value n
 }
 
@@ -40,7 +41,7 @@ c_type :: proc(generator: ^Generator, type: lang.Type) -> string {
 c_type_uncached :: proc(generator: ^Generator, type: lang.Type) -> string {
 	entry := generator.tree.type_entries[type]
 	#partial switch entry.kind {
-	case .Allocator, .String, .I64, .U64, .I32, .U32:
+	case .Allocator, .Context, .String, .I64, .U64, .I32, .U32:
 		define_type(generator, type)
 	case .Array, .Soa_Array, .Slice, .Dynamic_Array, .Map, .Procedure, .Tuple, .Struct, .Union, .Enum:
 		define_type(generator, type)
@@ -98,7 +99,7 @@ mangled_name_uncached :: proc(generator: ^Generator, type: lang.Type) -> string 
 		fmt.sbprintf(&builder, "_to_%s", mangled_name(generator, entry.element))
 		return strings.to_string(builder)
 	case .Struct, .Union, .Enum, .Bit_Set, .Distinct:
-		return c_name(generator, tree.nodes[entry.declaration].atom)
+		return declaration_name(generator, entry.declaration)
 	case .Invalid, .None, .Nil:
 		return strings.to_lower(fmt.tprint(entry.kind), generator.temporary)
 	}
@@ -110,7 +111,7 @@ define_type :: proc(generator: ^Generator, type: lang.Type) {
 	tree := generator.tree
 	entry := tree.type_entries[type]
 	#partial switch entry.kind {
-	case .Array, .Soa_Array, .Slice, .Dynamic_Array, .Map, .Procedure, .Tuple, .Struct, .Union, .Enum, .Allocator, .String, .I64, .U64, .I32, .U32:
+	case .Array, .Soa_Array, .Slice, .Dynamic_Array, .Map, .Procedure, .Tuple, .Struct, .Union, .Enum, .Allocator, .Context, .String, .I64, .U64, .I32, .U32:
 	case:
 		return
 	}
@@ -154,6 +155,9 @@ define_type :: proc(generator: ^Generator, type: lang.Type) {
 	case .Allocator:
 		// `allocate` is null for the heap, so a zeroed allocator is the heap. An arena's `data` is its state
 		strings.write_string(out, "typedef struct {\n    void *(*allocate)(void *data, unsigned long size);\n    void (*release)(void *data, void *memory);\n    void *data;\n} funC_Allocator;\n")
+	case .Context:
+		c_type(generator, lang.TYPE_ALLOCATOR) // its typedef comes first
+		strings.write_string(out, "typedef struct {\n    funC_Allocator allocator;\n    void *user_ptr;\n} funC_Context;\n")
 	case .Procedure:
 		parameters := make([dynamic]string, generator.temporary)
 		for parameter in lang.procedure_parameters(tree, type) do append(&parameters, c_type_name(generator, parameter))
@@ -255,17 +259,44 @@ release_helper :: proc(generator: ^Generator) -> string {
 `)
 }
 
+// The heap, asked for by name. It is not the zero allocator: a zero one is "whatever `context.allocator` is", so a
+// dynamic array that was never given one adopts the context's when it first grows, and `heap_allocator()` stays the heap
 heap_allocator_helper :: proc(generator: ^Generator) -> string {
 	define_type(generator, lang.TYPE_ALLOCATOR)
-	return helper(generator, "funC_heap_allocator", `static funC_Allocator funC_heap_allocator(void)
+	generator.uses_standard_library = true
+	return helper(generator, "funC_heap_allocator", `static void *funC_heap_allocate(void *data, unsigned long size)
+{
+    (void)data;
+    return calloc(1, size > 0 ? size : 1);
+}
+
+static void funC_heap_release(void *data, void *memory)
+{
+    (void)data;
+    free(memory);
+}
+
+static funC_Allocator funC_heap_allocator(void)
 {
     funC_Allocator result;
-    result.allocate = NULL;
-    result.release = NULL;
+    result.allocate = funC_heap_allocate;
+    result.release = funC_heap_release;
     result.data = NULL;
     return result;
 }
 `)
+}
+
+// `funC_context`: what `context` is, one for the program, zero until something sets it. Its allocator being zero means
+// the heap. A block that assigns to it puts the old value back when it ends (see context_assignment)
+context_variable :: proc(generator: ^Generator) -> string {
+	define_type(generator, lang.TYPE_CONTEXT)
+	return helper(generator, "funC_context", "static funC_Context funC_context;\n")
+}
+
+// the allocator `new`, `make` and the rest use when they're given none
+default_allocator :: proc(generator: ^Generator) -> string {
+	return temporary(generator, "%s.allocator", context_variable(generator))
 }
 
 // An arena is one block that allocations are cut from, one after the other. Nothing is given back
@@ -375,11 +406,13 @@ reserve_helper :: proc(generator: ^Generator, array: lang.Type) -> string {
 	name := temporary(generator, "funC_reserve_%s", mangled_name(generator, array))
 	element := lang.type_element(generator.tree, array)
 	allocate, release := allocate_helper(generator), release_helper(generator)
+	context_variable(generator)
 	generator.uses_string = true
 	return helper(generator, name, temporary(generator, `static void %s(%s *items, long capacity)
 {{
     %sdata;
     if (capacity <= items->capacity) return;
+    if (items->allocator.allocate == NULL && items->data == NULL) items->allocator = funC_context.allocator;
     data = (%s)%s(items->allocator, (unsigned long)capacity * sizeof(%s));
     if (items->length > 0) memcpy(data, items->data, (unsigned long)items->length * sizeof(%s));
     if (items->data != NULL) %s(items->allocator, items->data);

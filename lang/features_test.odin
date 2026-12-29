@@ -21,7 +21,9 @@ test_showcase_checks :: proc(t: ^testing.T) {
 	file, diagnostics := parse(&tree, syntax("func"), showcase())
 	check(&tree, file, &diagnostics)
 	for diagnostic in diagnostics do testing.expectf(t, false, "unexpected: %s", diagnostic_message(diagnostic))
-	testing.expect_value(t, len(tree.instances), 4) // maximum for int and f64, swap for int, smallest for int
+	// maximum for int and f64, swap for int, smallest for int, swap_pair for a pair of i32 and f32; and the types:
+	// Pair(i32, f32), Pair(f32, i32), Pair(u8, bool), Pair(i32, Pair(u8, bool)), Buffer(4), Maybe(i32)
+	testing.expect_value(t, len(tree.instances), 11)
 }
 
 @(test)
@@ -401,4 +403,197 @@ test_no_view_falls_back_to_tree_form :: proc(t: ^testing.T) {
 			testing.expectf(t, !strings.contains(view, tree_form), "%s still prints %s", candidate.name, tree_form)
 		}
 	}
+}
+
+GENERIC_TYPES_PROGRAM :: `package main
+
+Pair :: struct(A: typeid, B: typeid) {
+    first: A,
+    second: B,
+}
+
+Node :: struct(T: typeid) {
+    value: T,
+    next: ^Node(T),
+}
+
+Buffer :: struct(N: int) {
+    data: [N]u8,
+}
+
+Maybe :: union(T: typeid) {T, bool}
+
+swap :: proc(p: Pair($A, $B)) -> Pair(B, A) {
+    return Pair(B, A){p.second, p.first}
+}
+
+first_of :: proc(buffer: Buffer($N)) -> u8 {
+    return buffer.data[0]
+}
+
+main :: proc() {
+    p := Pair(i32, f32){1, 2.5}
+    q := swap(p)
+    x: f32 = q.first
+    n: Node(i32)
+    n.value = 3
+    link := &n
+    n.next = link
+    b: Buffer(16)
+    b.data[2] = 7
+    c := first_of(b)
+    m: Maybe(i32)
+    m = 4
+    nested: Pair(i32, Pair(u8, bool))
+    nested.second.first = 1
+}
+`
+
+@(test)
+generic_structs_and_unions_are_instantiated :: proc(t: ^testing.T) {
+	messages := messages_of(GENERIC_TYPES_PROGRAM)
+	for message in messages do testing.expectf(t, false, "%s", message)
+}
+
+@(test)
+generic_types_report_their_mistakes :: proc(t: ^testing.T) {
+	declarations := `package main
+Pair :: struct(A: typeid, B: typeid) {
+    first: A,
+    second: B,
+}
+Buffer :: struct(N: int) {
+    data: [N]u8,
+}
+Plain :: struct {
+    x: i32,
+}
+`
+	Case :: struct {
+		body, message: string,
+	}
+	cases := [?]Case {
+		{"x: Pair(i32)", "`Pair` takes 2 arguments, got 1"},
+		{"x: Pair", "`Pair` is generic: write its arguments"},
+		{"x: Plain(i32)", "`Plain` is not generic"},
+		{"x: Pair(i32, Missing)", "unknown type `Missing`"},
+		{"x: Buffer(i32)", "`N` of `Buffer` is a constant"},
+		{"x: Buffer(0)", "an array length must be a constant integer above zero"},
+		{"x: Pair(i32, f32)\n    y: Pair(i32, f64)\n    y = x", "mismatched types"},
+		{"x: Pair(i32, f32)\n    y: Pair(i32, f32)\n    y = x", ""},
+		{"x := Pair(i32, f32){1, 2}\n    y: i32 = x.third", "`Pair(i32, f32)` has no field `third`"},
+	}
+	for entry in cases {
+		source := strings.concatenate({declarations, "main :: proc() {\n    ", entry.body, "\n}\n"}, context.temp_allocator)
+		messages := messages_of(source)
+		if entry.message == "" {
+			testing.expectf(t, len(messages) == 0, "`%s` should be fine, got %v", entry.body, messages)
+			continue
+		}
+		found := false
+		for message in messages do found ||= strings.contains(message, entry.message)
+		testing.expectf(t, found, "`%s` should say `%s`, got %v", entry.body, entry.message, messages)
+	}
+}
+
+@(test)
+context_is_a_variable_with_two_fields :: proc(t: ^testing.T) {
+	Case :: struct {
+		body, message: string,
+	}
+	cases := [?]Case {
+		{"context.allocator = arena_allocator(64)\n    p := new(int, context.allocator)\n    free(p)", ""},
+		{"context.user_ptr = nil", ""},
+		{"saved := context\n    context = saved", ""},
+		{"context.allocator = 5", "mismatched types"},
+		{"x := context.missing", "`context` has no field `missing`"},
+		{"context := 1", "`context` is reserved"},
+		{"x: Context\n    x.allocator = heap_allocator()", ""},
+	}
+	for entry in cases {
+		source := strings.concatenate({"package main\nmain :: proc() {\n    ", entry.body, "\n}\n"}, context.temp_allocator)
+		messages := messages_of(source)
+		if entry.message == "" {
+			testing.expectf(t, len(messages) == 0, "`%s` should be fine, got %v", entry.body, messages)
+			continue
+		}
+		found := false
+		for message in messages do found ||= strings.contains(message, entry.message)
+		testing.expectf(t, found, "`%s` should say `%s`, got %v", entry.body, entry.message, messages)
+	}
+}
+
+// what check warns about, as the messages: warnings are not errors, so they are not in `diagnostics`
+warnings_of :: proc(source: string, project: ^Project = nil) -> []string {
+	tree: Tree
+	tree_init(&tree)
+	defer tree_destroy(&tree)
+	root, diagnostics := parse(&tree, syntax("odin"), strings.clone(source, tree_allocator(&tree)))
+	defer delete(diagnostics)
+	if project != nil do root = resolve_packages(&tree, root, project, &diagnostics)
+	check(&tree, root, &diagnostics)
+	messages := make([]string, len(tree.warnings), context.temp_allocator)
+	for warning, index in tree.warnings {
+		messages[index] = strings.clone(diagnostic_message(warning), context.temp_allocator)
+	}
+	return messages
+}
+
+@(test)
+unused_variables_and_imports_are_warnings :: proc(t: ^testing.T) {
+	// used, unused, `_`-prefixed, a parameter, a loop variable: only the unused declared variable is warned about
+	warnings := warnings_of(`package main
+import "core:fmt"
+import "core:os"
+
+helper :: proc(unused_parameter: int) -> int {
+    count := 1
+    spare := 2
+    _kept := 3
+    for i in 0 ..< 3 {
+    }
+    return count
+}
+
+main :: proc() {
+    fmt.println(helper(1))
+}`)
+	testing.expect_value(t, len(warnings), 2)
+	if len(warnings) == 2 {
+		testing.expect_value(t, warnings[0], "`os` is imported but never used") // in the order of the file
+		testing.expect_value(t, warnings[1], "`spare` is declared but never used")
+	}
+
+	// an error is still an error, and a warning is never one: a program that is fine says nothing
+	clean := warnings_of(`package main
+main :: proc() {
+    x := 1
+    x = 2
+    y := x + 1
+    y += 1
+}`)
+	testing.expect_value(t, len(clean), 0)
+
+	// a flat import is used by anything of it that is used, an aliased one by its name
+	project := Project{}
+	flat := warnings_of(`package main
+import "vendor:raylib"
+import rl "vendor:sdl3"
+main :: proc() {
+    CloseWindow()
+}`, &project)
+	testing.expect_value(t, len(flat), 1)
+	if len(flat) == 1 do testing.expect_value(t, flat[0], "`rl` is imported but never used")
+
+	// a generic procedure's locals are warned about by no one, instances or not
+	generic := warnings_of(`package main
+first :: proc(a: $T) -> T {
+    spare := a
+    return a
+}
+main :: proc() {
+    x := first(1)
+    y := first(2.5)
+}`)
+	testing.expect_value(t, len(generic), 2) // x and y
 }

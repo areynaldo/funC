@@ -1,5 +1,6 @@
 (file "main"
     (import "core:fmt")
+    (import (id "out") "core:fmt")
 
     (const "LENGTH" (int 4))
     (const "SCALE" (float 2.5))
@@ -57,6 +58,21 @@
             (var "temporary" (deref (id "a")))
             (assign (deref (id "a")) (deref (id "b")))
             (assign (deref (id "b")) (id "temporary"))))
+
+    (struct "Pair" ((param "A" (type "typeid")) (param "B" (type "typeid")))
+        (param "first" (type "A"))
+        (param "second" (type "B")))
+
+    (struct "Buffer" ((param "N" (type "i32")))
+        (param "items" (array (id "N") (type "u8"))))
+
+    (union "Maybe" ((param "T" (type "typeid")))
+        (type "T")
+        (type "bool"))
+
+    (proc "swap_pair" (params (param "p" (generic_type "Pair" (poly "A") (poly "B")))) (generic_type "Pair" (id "B") (id "A"))
+        (block
+            (return (literal (generic_type "Pair" (id "B") (id "A")) (select (id "p") "second") (select (id "p") "first")))))
 
     (proc "apply" (params (param "operation" (type "Operation")) (param "a" (type "i32")) (param "b" (type "i32"))) (type "i32")
         (block
@@ -145,6 +161,13 @@
             (expr (call (id "swap") (address (id "x")) (address (id "y"))))
             (expr (call (select (id "fmt") "println") (id "x") (id "y")))
             (expr (call (select (id "fmt") "println") (call (id "apply") (id "add") (int 20) (int 22))))
+            (var "pair" (literal (generic_type "Pair" (id "i32") (id "f32")) (int 1) (float 2.5)))
+            (var "flipped" (call (id "swap_pair") (id "pair")))
+            (expr (call (select (id "out") "println") (str "pair") (select (id "flipped") "first") (select (id "flipped") "second")))
+            (typed_var "buffer" (generic_type "Buffer" (int 4)))
+            (typed_var "maybe" (generic_type "Maybe" (id "i32")) (int 5))
+            (typed_var "nested" (generic_type "Pair" (id "i32") (call (id "Pair") (id "u8") (id "bool"))))
+            (expr (call (select (id "out") "println") (call (id "len") (select (id "buffer") "items"))))
 
             (var "length" (add (call (id "Meters") (float 2.5)) (call (id "Meters") (int 1))))
             (expr (call (select (id "fmt") "println") (mul (call (id "f32") (id "length")) (id "SCALE"))))

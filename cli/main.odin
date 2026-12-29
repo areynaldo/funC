@@ -41,8 +41,14 @@ directories, whether metaprograms run and which tcc runs them.
 print_diagnostics :: proc(path, source: string, diagnostics: []lang.Diagnostic, syntax: ^lang.Syntax = nil) {
 	color := terminal.color_enabled && terminal.is_terminal(os.stderr)
 	builder := strings.builder_make()
-	for diagnostic in diagnostics do lang.render_diagnostic(&builder, path, source, diagnostic, color, syntax)
-	if len(diagnostics) > 0 do lang.render_summary(&builder, len(diagnostics), color)
+	errors, warnings := 0, 0
+	for diagnostic in diagnostics {
+		lang.render_diagnostic(&builder, path, source, diagnostic, color, syntax)
+		if diagnostic.severity == .Warning do warnings += 1
+		else do errors += 1
+	}
+	if errors > 0 do lang.render_summary(&builder, errors, color)
+	if warnings > 0 do lang.render_warning_summary(&builder, warnings, color)
 	fmt.eprint(strings.to_string(builder))
 }
 
@@ -102,8 +108,11 @@ load_program :: proc(path: string, tree: ^lang.Tree) -> (root, program: lang.Nod
 	lang.check(tree, program, &diagnostics)
 	// like rustc: the checker's complaints about code that didn't parse or expand are only noise
 	if reported > 0 do resize(&diagnostics, reported)
+	succeeded := root != 0 && len(diagnostics) == 0
+	// the warnings come after the errors, and only for a program that was read: they are about code that is allowed
+	if reported == 0 do append(&diagnostics, ..tree.warnings[:])
 	print_diagnostics(path, source, diagnostics[:], syntax)
-	return root, program, source, root != 0 && len(diagnostics) == 0
+	return root, program, source, succeeded
 }
 
 // a view by name, for printing: it has to exist and the project has to offer it

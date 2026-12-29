@@ -74,7 +74,9 @@ Also there: multiple results (`-> (int, bool)`, `a, b := f()`), `or_return`, pro
 
 Libraries written in funC live in `vendor/`. `import "core:strings"` and `import "core:os"` bring in `vendor/strings.fodin` and `vendor/os.fodin`; they are used as `strings.contains(text, "a")` and `os.read_entire_file(path)`. A package like that names what it declares `strings_contains`, and `strings.contains` reads that name: this is how two packages can have a `contains` each. `strings` has `index`, `contains`, `has_prefix`, `has_suffix`, `count`, `split`, `join`, `concatenate`, `trim_space`, `to_upper`, `replace_all`, `decode_rune`, `rune_count` and more; `os` has `read_entire_file`, `write_entire_file`, `append_to_file`, `exists`, `remove`, `rename`, `get_env` and `exit`. What allocates uses the heap (no allocator argument yet).
 
-Not there yet: `using`, `context` (so no implicit allocator: pass one), custom allocators written in funC, `when`, 64-bit integers, named struct fields in literals, generic structs, `append` of several values or of a slice. A pointer into a dynamic array (`xs[:]`, `&xs[i]`) is stale after it grows, as in Odin. Integers are *at least* as wide as their name: C89 has no exact sizes.
+Also there: generic structs and unions (`Pair :: struct(A: typeid, B: typeid)`, `Buffer :: struct(N: int)`, used as `Pair(i32, f32)`; a procedure can take `Pair($A, $B)`), import aliases (`import rl "vendor:raylib"`, then `rl.InitWindow`, `rl.Color{...}`), `context` (`context.allocator` is what `new`, `make` and `append` use when given none; assigning to it lasts to the end of the block), and warnings for unused variables and imports.
+
+Not there yet: `using`, custom allocators written in funC, `when`, `append` of a slice. A pointer into a dynamic array (`xs[:]`, `&xs[i]`) is stale after it grows, as in Odin. Integers are *at least* as wide as their name: C89 has no exact sizes.
 
 Every view prints and reads these. The Odin view spells all of them; the other views spell what they did before and write the rest in the tree form (`(index xs i)`), except where that would read wrong.
 

@@ -16,6 +16,7 @@ RESET :: "\x1b[0m"
 BOLD :: "\x1b[1m"
 RED :: "\x1b[1;31m"
 BLUE :: "\x1b[1;34m"
+YELLOW :: "\x1b[1;33m"
 CYAN :: "\x1b[1;36m"
 
 // what to say under the underlined code when the checker had nothing more specific
@@ -24,6 +25,8 @@ default_label :: proc(diagnostic: Diagnostic, allocator := context.temp_allocato
 	case .Expected:
 		return fmt.aprintf("expected %s", expected_list(diagnostic, allocator), allocator = allocator)
 	case .Duplicate_Name:   return "defined twice"
+	case .Unused_Variable:  return "never read"
+	case .Unused_Import:    return "nothing from it is used"
 	case .Reserved_Name:    return "this name is taken by the language"
 	case .Unknown_Package:  return "no such package"
 	case .Trailing_Text:    return "not a declaration"
@@ -48,6 +51,8 @@ default_help :: proc(diagnostic: Diagnostic) -> string {
 	case .Reserved_Name:   return "pick another name"
 	case .Duplicate_Name:  return "rename one of them, or remove the extra declaration"
 	case .Unknown_Package: return "only `core:fmt` is available so far"
+	case .Unused_Variable: return "remove it, or start its name with `_` if it is meant to be unused"
+	case .Unused_Import:   return "remove the import"
 	}
 	return ""
 }
@@ -116,7 +121,9 @@ render_diagnostic :: proc(builder: ^strings.Builder, path, source: string, diagn
 	label := respell(syntax, diagnostic.label != "" ? diagnostic.label : default_label(diagnostic))
 	help := respell(syntax, diagnostic.help != "" ? diagnostic.help : default_help(diagnostic))
 
-	paint(builder, color, RED, fmt.tprintf("error[F%04d]", int(diagnostic.code) + 1))
+	is_warning := diagnostic.severity == .Warning
+	accent := is_warning ? YELLOW : RED
+	paint(builder, color, accent, fmt.tprintf("%s[%s%04d]", is_warning ? "warning" : "error", is_warning ? "W" : "F", int(diagnostic.code) + 1))
 	paint(builder, color, BOLD, fmt.tprintf(": %s\n", respell(syntax, diagnostic_message(diagnostic))))
 	strings.write_string(builder, gutter)
 	paint(builder, color, BLUE, "--> ")
@@ -129,7 +136,7 @@ render_diagnostic :: proc(builder: ^strings.Builder, path, source: string, diagn
 	paint(builder, color, BLUE, " | ")
 	strings.write_string(builder, strings.repeat(" ", caret_column, context.temp_allocator))
 	carets := strings.repeat("^", width, context.temp_allocator)
-	paint(builder, color, RED, label != "" ? fmt.tprintf("%s %s", carets, label) : carets)
+	paint(builder, color, accent, label != "" ? fmt.tprintf("%s %s", carets, label) : carets)
 	strings.write_byte(builder, '\n')
 	note := rule_note(diagnostic)
 	related_line, related_column := 0, 0
@@ -160,6 +167,16 @@ render_diagnostic :: proc(builder: ^strings.Builder, path, source: string, diagn
 }
 
 // "error: aborting due to 2 previous errors"
+// "warning: 2 warnings emitted"
+render_warning_summary :: proc(builder: ^strings.Builder, count: int, color: bool) {
+	if color do strings.write_string(builder, YELLOW)
+	strings.write_string(builder, "warning")
+	if color do strings.write_string(builder, RESET + BOLD)
+	fmt.sbprintf(builder, ": %s", count == 1 ? "1 warning emitted" : fmt.tprintf("%d warnings emitted", count))
+	if color do strings.write_string(builder, RESET)
+	strings.write_byte(builder, '\n')
+}
+
 render_summary :: proc(builder: ^strings.Builder, count: int, color: bool) {
 	if color do strings.write_string(builder, RED)
 	strings.write_string(builder, "error")

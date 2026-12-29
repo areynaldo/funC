@@ -9,6 +9,10 @@
 //         InitWindow(800, 450, "hello")      // names come in as they are written in the package
 //     }
 //
+// With an alias the names stay behind it: `import rl "vendor:raylib"` and then `rl.InitWindow(...)`,
+// `rl.Color{...}`. The package's own code still says `Color`: every declaration is tagged with its
+// package (tree.packages) and the checker looks a name up in its own package first.
+//
 // Where a package is looked for: the folders in the project's `packages` setting, then the bindings
 // that come with funC (the `vendor` folder of its sources). `core:fmt` and the other built-in
 // packages are not files and are not looked up here.
@@ -38,9 +42,9 @@ resolve_packages :: proc(tree: ^Tree, root: Node_Id, project: ^Project, diagnost
 	if root == 0 do return root
 	scratch := scratch_begin()
 	defer scratch_end(scratch)
-	loaded := make(map[string]bool, scratch.allocator)
+	loaded := make(map[string]string, scratch.allocator) // path -> the name it was imported under
 	items := make([dynamic]Node_Id, scratch.allocator)
-	changed := gather_package_items(tree, list_items(tree, tree.nodes[root].slots[0]), project, diagnostics, &loaded, &items)
+	changed := gather_package_items(tree, list_items(tree, tree.nodes[root].slots[0]), project, diagnostics, &loaded, &items, {})
 	if !changed do return root
 	file := tree.nodes[root]
 	file.slots[0] = add_list(tree, items[:])
@@ -48,11 +52,12 @@ resolve_packages :: proc(tree: ^Tree, root: Node_Id, project: ^Project, diagnost
 }
 
 @(private = "file")
-gather_package_items :: proc(tree: ^Tree, source: []Node_Id, project: ^Project, diagnostics: ^[dynamic]Diagnostic, loaded: ^map[string]bool, into: ^[dynamic]Node_Id) -> (changed: bool) {
+gather_package_items :: proc(tree: ^Tree, source: []Node_Id, project: ^Project, diagnostics: ^[dynamic]Diagnostic, loaded: ^map[string]string, into: ^[dynamic]Node_Id, owner: Package_Declaration) -> (changed: bool) {
 	for item in source {
 		declaration := unwrap(tree, item)
 		if declaration == 0 || tree.nodes[declaration].kind != .Import {
 			append(into, item)
+			if owner.name != 0 && declaration != 0 do append(&tree.packages, Package_Declaration{declaration, owner.name, owner.qualified})
 			continue
 		}
 		path := atom_text(tree, tree.nodes[declaration].atom)
@@ -68,10 +73,30 @@ gather_package_items :: proc(tree: ^Tree, source: []Node_Id, project: ^Project, 
 			continue
 		}
 		changed = true
-		// `core:strings` is used as `strings.contains`: the import stays, for the name `strings`
-		if strings.has_prefix(path, "core:") && !loaded[path] do append(into, item)
-		if loaded[path] do continue // brought in already, by this file or by another package
-		loaded[path] = true
+		imported_as := import_name(tree, declaration)
+		earlier, seen := loaded[path]
+		// the import stays, for the name the package is used by: `strings` in `strings.contains`, `rl` in `rl.Color`
+		if !seen {
+			append(into, item)
+			// an import inside a package is the package's business, not a line of the file to warn about
+			if owner.name != 0 do append(&tree.packages, Package_Declaration{declaration, owner.name, owner.qualified})
+		}
+		if seen {
+			// brought in already, by this file or by another package, and there is one copy of its declarations
+			if earlier != imported_as {
+				append(diagnostics, Diagnostic{
+					code   = .Type_Error,
+					start  = tree.nodes[declaration].start,
+					end    = tree.nodes[declaration].end,
+					detail = fmt.aprintf("`%s` is already imported as `%s`: a package has one name in a file", path, earlier, allocator = tree_allocator(tree)),
+				})
+			}
+			continue
+		}
+		loaded[path] = imported_as
+		// `core:` packages say what they are with a `name_` in front of each name instead of being tagged
+		member_owner := Package_Declaration{name = intern(&tree.atoms, imported_as), qualified = Node_Id(tree.nodes[declaration].slots[0]) != 0}
+		if strings.has_prefix(path, "core:") do member_owner = {}
 
 		syntax := find_syntax_for_path(file)
 		first_node, tokens := len(tree.nodes), len(tree.tokens)
@@ -89,7 +114,7 @@ gather_package_items :: proc(tree: ^Tree, source: []Node_Id, project: ^Project, 
 		}
 		// its nodes have no place in this file: they say they are at the import
 		for index in first_node ..< len(tree.nodes) do tree.nodes[index].start, tree.nodes[index].end = tree.nodes[declaration].start, tree.nodes[declaration].end
-		gather_package_items(tree, list_items(tree, tree.nodes[package_root].slots[0]), project, diagnostics, loaded, into)
+		gather_package_items(tree, list_items(tree, tree.nodes[package_root].slots[0]), project, diagnostics, loaded, into, member_owner)
 	}
 	return
 }

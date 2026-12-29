@@ -50,7 +50,7 @@ atom_token :: proc(kind: Node_Kind, part: Syntax_Part_Kind) -> (token: Token_Kin
 	case .StructDeclaration, .UnionDeclaration, .EnumDeclaration, .BitSetDeclaration, .DistinctDeclaration:
 		return .Type, true
 	case .EnumMember:               return .Property, true
-	case .Type, .PolymorphicType:   return .Type, false
+	case .Type, .PolymorphicType, .QualifiedType: return .Type, false
 	case .FloatLiteral:             return .Number, false
 	case .Selector:                 return .Property, false
 	}
@@ -66,7 +66,7 @@ semantic_tokens :: proc(tree: ^Tree, allocator: runtime.Allocator) -> []Token {
 	callee := make([]bool, len(tree.nodes), scratch.allocator)
 	for node in tree.nodes do if node.kind == .FunctionCall do callee[node.slots[0]] = true
 	packages := make(map[string]bool, scratch.allocator)
-	for node in tree.nodes do if node.kind == .Import do packages[package_alias(atom_text(tree, node.atom))] = true
+	for node, index in tree.nodes do if node.kind == .Import do packages[import_name(tree, Node_Id(index))] = true
 
 	tokens := make([dynamic]Token, 0, len(tree.tokens), allocator)
 	sorted := slice.clone(tree.tokens[:], scratch.allocator)

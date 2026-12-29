@@ -330,7 +330,7 @@ test_user_syntax :: proc(t: ^testing.T) {
 	custom, diagnostics := new_syntax(`name = shouty
 extension = .fsh
 file   = 'PACKAGE ' package declarations*line
-import = 'USE ' path:string
+import = 'USE ' [alias ' '] path:string
 var    = 'LET ' name ' BE ' value
 proc   = 'TO ' name [' TAKING ' parameters*' AND '] [' GIVING ' result] body
 block  = indent statements*line dedent newline 'DONE'

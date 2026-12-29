@@ -61,6 +61,10 @@
 				return answer();
 			},
 			log: () => console_text,
+			// the raw module, for the editor: it reads the tables the module writes straight out of memory
+			wasm,
+			memory,
+			put,
 		};
 	}
 

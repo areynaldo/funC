@@ -24,14 +24,14 @@ type.bool = Bool
 type.string = String
 
 file   = 'module ' package ' where' declarations*line
-import = 'import ' path:string
+import = 'import ' path:string [' as ' alias]
 directive = '#' name ['(' arguments*', ' ')'] [' ' target]
 typed_var = name ' :: ' type [' = ' value]
 const = 'const ' name ' = ' value
 alias = 'type ' name ' = ' type
 distinct = 'newtype ' name ' = ' base
-struct = 'data ' name ' where' indent fields*line dedent
-union = 'data ' name ' = ' variants*' | '
+struct = 'data ' name [' ' parameters*' '] ' where' indent fields*line dedent
+union = 'data ' name [' ' parameters*' '] ' = ' variants*' | '
 enum = 'enum ' name ' = ' members*' | '
 member = name [' = ' value]
 bit_set = 'bitset ' name ' = ' element
@@ -44,6 +44,8 @@ div_assign = target ' /= ' value
 proc   = name parameters+' ' [' -> ' result] ' = do' body
 param  = '(' name ' :: ' type ')'
 type   = name
+qualified_type = package '.' name
+generic_type = '(' name ' ' arguments*' '!call!neg!not!address ')'
 poly = '$' name
 proc_type = 'proc(' parameters*', ' ')' [' -> ' result]
 array = '[' length ']' element

@@ -24,7 +24,7 @@ type.u32 = uint32
 type.u64 = uint64
 
 file   = 'class_name ' package declarations*line
-import = 'import ' path:string
+import = 'import ' [alias ' '] path:string
 var    = 'var ' name ' := ' value
 typed_var = 'var ' name ': ' type [' = ' value]
 const  = 'const ' name ' = ' value
@@ -37,9 +37,11 @@ div_assign = target ' /= ' value
 proc   = 'func ' name '(' parameters*', ' ')' [' -> ' result] body
 param  = name ': ' type
 type   = name
+qualified_type = package '.' name
+generic_type = name '(' arguments*', ' ')'
 block  = ':' indent statements*line dedent
 expr   = expression
-struct = 'class ' name ':' indent fields*line dedent
+struct = 'class ' name ['(' parameters*', ' ')'] ':' indent fields*line dedent
 enum   = 'enum ' name ' {' members*', ' '}'
 member = name [' = ' value]
 if     = 'if ' condition then [newline 'else' otherwise]
@@ -97,7 +99,7 @@ pointer = 'Ptr[' element ']'
 proc_type = 'Callable[[' parameters*', ' ']' [', ' result] ']'
 directive = '@' name '(' arguments*', ' ')' [' ' target]
 defer  = 'defer ' statement
-union  = 'class ' name '(Union)' ':' indent variants*line dedent
+union  = 'class ' name ['(' parameters*', ' ')'] '(Union)' ':' indent variants*line dedent
 bit_set = 'bitset ' name ' = ' element
 distinct = 'distinct ' name ' = ' base
 poly   = '$' name

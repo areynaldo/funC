@@ -23,6 +23,8 @@ false
 9 2.5
 2 1
 42
+pair 2.5 1
+4
 8.75
 3 4
 7
@@ -511,5 +513,125 @@ test_variable_made_from_the_one_it_hides :: proc(t: ^testing.T) {
 	if output, _, exit_code, ok := compile_and_run(t, c_source, "shadow"); ok {
 		testing.expect_value(t, exit_code, 0)
 		testing.expect_value(t, strings.trim_space(output), "8")
+	}
+}
+
+GENERIC_TYPES_PROGRAM :: `package main
+import "core:fmt"
+
+Pair :: struct(A: typeid, B: typeid) {
+    first: A,
+    second: B,
+}
+
+Node :: struct(T: typeid) {
+    value: T,
+    next: ^Node(T),
+}
+
+Buffer :: struct(N: int) {
+    data: [N]u8,
+}
+
+Shape :: union(T: typeid) {T, bool}
+
+swap :: proc(p: Pair($A, $B)) -> Pair(B, A) {
+    return Pair(B, A){p.second, p.first}
+}
+
+first_of :: proc(buffer: Buffer($N)) -> u8 {
+    return buffer.data[0]
+}
+
+sum :: proc(list: ^Node(i32)) -> i32 {
+    total: i32 = 0
+    current := list
+    for current != nil {
+        total += current.value
+        current = current.next
+    }
+    return total
+}
+
+main :: proc() {
+    p := Pair(i32, f32){1, 2.5}
+    q := swap(p)
+    fmt.println(q.first, q.second)
+
+    last := Node(i32){3, nil}
+    head := Node(i32){4, &last}
+    fmt.println(sum(&head))
+
+    b: Buffer(4)
+    b.data[0] = 7
+    fmt.println(first_of(b), len(b.data))
+
+    s: Shape(i32) = 9
+    switch v in s {
+    case i32:
+        fmt.println("i32", v)
+    case bool:
+        fmt.println("bool")
+    }
+}
+`
+
+@(test)
+test_generic_types_build_and_run :: proc(t: ^testing.T) {
+	c := generate_from_odin(t, GENERIC_TYPES_PROGRAM)
+	output, _, exit_code, ok := compile_and_run(t, c, "generic_types")
+	if !ok {
+		testing.expect(t, true, "no C compiler found: skipped")
+		return
+	}
+	testing.expect_value(t, exit_code, 0)
+	got, _ := strings.replace_all(output, "\r\n", "\n", context.temp_allocator)
+	testing.expect_value(t, got, "2.5 1\n7\n7 4\ni32 9\n")
+}
+
+// `context.allocator` is what `new`, `make`, `append` and the rest use when they're given none; a block that sets it
+// puts it back when it ends, and what it calls sees the change meanwhile
+CONTEXT_PROGRAM :: `package main
+import "core:fmt"
+
+grab :: proc() -> int {
+    numbers := make([]int, 100)
+    return len(numbers)
+}
+
+main :: proc() {
+    small := arena_allocator(64)
+    fmt.println(grab())
+    if true {
+        context.allocator = arena_allocator(65536)
+        fmt.println(grab())
+        items: [dynamic]int
+        append(&items, 1, 2, 3)
+        fmt.println(len(items))
+    }
+    fmt.println(grab())
+    BODY
+}
+`
+
+@(test)
+test_context_allocator_scopes_to_its_block :: proc(t: ^testing.T) {
+	// the block's change is gone after it: the heap again, which has room for what the arena of 64 bytes hasn't
+	program, _ := strings.replace(CONTEXT_PROGRAM, "BODY", "context.allocator = small\n    context.allocator = heap_allocator()\n    fmt.println(grab())", 1, context.temp_allocator)
+	output, _, exit_code, ok := compile_and_run(t, generate_from_odin(t, program), "context_scope")
+	if !ok {
+		testing.expect(t, true, "no C compiler found: skipped")
+		return
+	}
+	testing.expect_value(t, exit_code, 0)
+	got, _ := strings.replace_all(output, "\r\n", "\n", context.temp_allocator)
+	testing.expect_value(t, got, "100\n100\n3\n100\n100\n")
+
+	// the small arena really is in force while it is the context: grab() asks it for 800 bytes and the program ends
+	failing, _ := strings.replace(CONTEXT_PROGRAM, "BODY", "context.allocator = small\n    fmt.println(grab())", 1, context.temp_allocator)
+	_, errors, failing_exit_code, failing_ok := compile_and_run(t, generate_from_odin(t, failing), "context_small")
+	if failing_ok {
+		testing.expect_value(t, failing_exit_code, 1)
+		testing.expect(t, strings.contains(errors, "the arena is full"), errors)
 	}
 }

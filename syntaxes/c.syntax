@@ -39,15 +39,17 @@
 #
 # Node kinds and their fields. Each field is used exactly once; the ones marked ? can be
 # absent and go inside [ ]. A kind with no rule is written in its .func tree form.
-#   file     package declarations        import  path
+#   file     package declarations        import  alias? path   (`import rl "vendor:raylib"`)
 #   var      name value                  assign  target value
 #   typed_var name type value?           const   name value
 #   alias    name type                   distinct name base
-#   struct   name fields                 union   name variants
+#   struct   name parameters? fields     union   name parameters? variants   (`Pair :: struct(A: typeid, B: typeid)`)
 #   enum     name members                member  name value?
 #   bit_set  name element
 #   proc     name parameters result? body
 #   param    name type                   type    name       poly  name ($T)
+#   qualified_type package name   (`rl.Color`: a type of an imported package)
+#   generic_type name arguments   (`Pair(i32, f32)`: a generic struct or union given its arguments)
 #   array soa_array  length element      slice dynamic_array pointer  element
 #   proc_type parameters result?
 #   block    statements                  expr    expression
@@ -87,15 +89,15 @@ type.f32 = float
 type.f64 = double
 
 file   = 'package ' package ';' declarations*line
-import = '#include ' path:string
+import = '#include ' [alias ' = '] path:string
 directive = '#pragma ' name '(' arguments*', ' ')' [' ' target]
 var    = 'auto ' name ' = ' value ';'
 typed_var = type ' ' name [' = ' value] ';'
 const  = 'const auto ' name ' = ' value ';'
 alias  = 'typedef ' type ' ' name ';'
 distinct = 'typedef distinct ' base ' ' name ';'
-struct = 'struct ' name ' {' indent fields*line dedent newline '}' ';'
-union  = 'union ' name ' {' indent softline variants*','line dedent softline '}' ';'
+struct = 'struct ' name ['<' parameters*', ' '>'] ' {' indent fields*line dedent newline '}' ';'
+union  = 'union ' name ['<' parameters*', ' '>'] ' {' indent softline variants*','line dedent softline '}' ';'
 enum   = 'enum ' name ' {' indent softline members*','line dedent softline '}' ';'
 member = name [' = ' value]
 bit_set = 'bit_set<' element '> ' name ';'
@@ -107,6 +109,8 @@ div_assign = target ' /= ' value ';'
 proc   = [result ' ' else 'void '] name '(' parameters*', '|'void' ') ' body
 param  = type ' ' name
 type   = name
+qualified_type = package '.' name
+generic_type = name '(' arguments*', ' ')'
 poly   = '$' name
 array  = '[' length ']' element
 soa_array = '#soa[' length ']' element

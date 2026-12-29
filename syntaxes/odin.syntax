@@ -10,13 +10,13 @@ group     = '(' ')'
 type.i32 = int
 
 file   = 'package ' package declarations*line
-import = 'import ' path:string
+import = 'import ' [alias ' '] path:string
 var    = name ' := ' value
 typed_var = name ': ' type [' = ' value]
 alias = name ' :: ' type
 const = name ' :: ' value
-struct = name ' :: struct {' indent softline fields*','line dedent softline '}'
-union = name ' :: union {' variants*', ' '}'
+struct = name ' :: struct' ['(' parameters*', ' ')'] ' {' indent softline fields*','line dedent softline '}'
+union = name ' :: union' ['(' parameters*', ' ')'] ' {' variants*', ' '}'
 enum = name ' :: enum {' members*', ' '}'
 member = name [' = ' value]
 bit_set = name ' :: bit_set[' element ']'
@@ -31,6 +31,8 @@ div_assign = target ' /= ' value
 proc   = name ' :: proc(' parameters*', ' ')' [' -> ' result] ' ' body
 param  = name ': ' type
 type   = name
+qualified_type = package '.' name
+generic_type = name '(' arguments*', ' ')'
 poly = '$' name
 array = '[' length ']' element
 soa_array = '#soa[' length ']' element

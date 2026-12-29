@@ -9,13 +9,13 @@ group     = '(' ')'
 type.string = String
 
 file   = 'mod ' package ';' declarations*line
-import = 'use ' path:string ';'
+import = 'use ' path:string [' as ' alias] ';'
 var    = 'let mut ' name ' = ' value ';'
 typed_var = 'let mut ' name ': ' type [' = ' value] ';'
 const  = 'const ' name ' = ' value ';'
 alias  = 'type ' name ' = ' type ';'
-struct = 'struct ' name ' {' indent softline fields*','line dedent softline '}'
-union  = 'union ' name ' {' variants*', ' '}'
+struct = 'struct ' name ['<' parameters*', ' '>'] ' {' indent softline fields*','line dedent softline '}'
+union  = 'union ' name ['<' parameters*', ' '>'] ' {' variants*', ' '}'
 enum   = 'enum ' name ' {' members*', ' '}'
 member = name [' = ' value]
 assign = target ' = ' value ';'
@@ -26,6 +26,8 @@ div_assign = target ' /= ' value ';'
 proc   = 'fn ' name '(' parameters*', ' ')' [' -> ' result] ' ' body
 param  = name ': ' type
 type   = name
+qualified_type = package '.' name
+generic_type = name '(' arguments*', ' ')'
 array  = '[' element '; ' length ']'
 slice  = '&[' element ']'
 variadic = '...' element

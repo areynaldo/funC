@@ -47,6 +47,6 @@ unknown_type :: proc(checker: ^Checker, node: Node_Id, name: string) {
 	diagnostic.label = "not a type"
 	candidates := make([dynamic]string, checker.temporary)
 	for symbol, index in checker.symbols do if symbol.kind == .Type_Name && is_visible(checker, index) do append(&candidates, atom_text(checker.tree, symbol.name))
-	for primitive in Type_Kind.Bool ..= Type_Kind.Allocator do append(&candidates, PRIMITIVE_NAMES[primitive])
+	for primitive in Type_Kind.Bool ..= Type_Kind.Context do append(&candidates, PRIMITIVE_NAMES[primitive])
 	if similar, found := closest_name(name, candidates[:]); found do diagnostic.help = note(checker, "a type with a similar name exists: `%s`", similar)
 }

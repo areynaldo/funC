@@ -26,6 +26,7 @@ Type_Kind :: enum u8 {
 	CString, // C's `const char *`: what foreign procedures take. A string literal is one where one is asked for
 	RawPtr, // C's `void *`: any pointer fits it, and `nil` does. A conversion takes it back to a typed pointer
 	Allocator, // where memory comes from: the heap, or an arena
+	Context, // what every procedure can see (`context`): the allocator `new`, `make` and `append` use when they aren't given one
 	// from here on a type is made of other types or has a declaration
 	Array,
 	Soa_Array, // a struct's fields each in an array of their own
@@ -51,11 +52,12 @@ TYPE_F64 :: Type(Type_Kind.F64)
 TYPE_STRING :: Type(Type_Kind.String)
 TYPE_CSTRING :: Type(Type_Kind.CString)
 TYPE_ALLOCATOR :: Type(Type_Kind.Allocator)
+TYPE_CONTEXT :: Type(Type_Kind.Context)
 
 // the names of the primitive types in source
 PRIMITIVE_NAMES := #partial [Type_Kind]string {
 	.Bool = "bool", .I8 = "i8", .I16 = "i16", .I32 = "i32", .I64 = "i64",
-	.U8 = "u8", .U16 = "u16", .U32 = "u32", .U64 = "u64", .F32 = "f32", .F64 = "f64", .String = "string", .CString = "cstring", .RawPtr = "rawptr", .Allocator = "Allocator",
+	.U8 = "u8", .U16 = "u16", .U32 = "u32", .U64 = "u64", .F32 = "f32", .F64 = "f64", .String = "string", .CString = "cstring", .RawPtr = "rawptr", .Allocator = "Allocator", .Context = "Context",
 }
 
 Type_Entry :: struct {
@@ -65,14 +67,28 @@ Type_Entry :: struct {
 	declaration: Node_Id, // what names a Struct, Union, Enum, Bit_Set or Distinct
 }
 
-// an instantiated generic procedure: a copy of its declaration with the type parameters bound
+// An instantiated generic procedure, struct or union: a copy of the declaration with its parameters bound. The
+// template (`generic`) is the instance's parent, as in Odin's `polymorphic_parent`: two instances are the same
+// type exactly when they have the same parent and the same bindings, which is how `Pair(i32, f32)` written twice
+// is one type, and how a procedure taking `Pair($A, $B)` recognises what it was given
 Instance :: struct {
 	declaration: Node_Id,
 	generic:     Node_Id,
-	bindings:    [MAX_TYPE_PARAMETERS]Type,
+	bindings:    [MAX_TYPE_PARAMETERS]Type, // each parameter that is a type
+	constants:   [MAX_TYPE_PARAMETERS]i64, // ... or a constant (`$N: int`), where `is_constant` has its bit
+	is_constant: bit_set[0 ..< MAX_TYPE_PARAMETERS;u8],
 }
 
 MAX_TYPE_PARAMETERS :: 4
+
+// A declaration that resolve_packages brought in from a package written in funC, and the name the importing
+// file calls that package: `rl` for `import rl "vendor:raylib"`. With an alias the names are reached only as
+// `rl.Name` (`qualified`); without one they are in the file's scope as well, as they always were
+Package_Declaration :: struct {
+	declaration: Node_Id,
+	name:        Atom,
+	qualified:   bool,
+}
 
 Call_Kind :: enum u8 {
 	Procedure, // an ordinary call
@@ -194,7 +210,7 @@ write_type :: proc(tree: ^Tree, builder: ^strings.Builder, type: Type) {
 	case .Invalid:           strings.write_string(builder, "an invalid value")
 	case .None:              strings.write_string(builder, "nothing")
 	case .Nil:               strings.write_string(builder, "nil")
-	case .Bool ..= .Allocator: strings.write_string(builder, PRIMITIVE_NAMES[entry.kind])
+	case .Bool ..= .Context: strings.write_string(builder, PRIMITIVE_NAMES[entry.kind])
 	case .Array:             fmt.sbprintf(builder, "[%d]", entry.count); write_type(tree, builder, entry.element)
 	case .Soa_Array:         fmt.sbprintf(builder, "#soa[%d]", entry.count); write_type(tree, builder, entry.element)
 	case .Slice:             strings.write_string(builder, "[]"); write_type(tree, builder, entry.element)
@@ -251,6 +267,20 @@ literal_element_value :: proc(tree: ^Tree, element: Node_Id) -> Node_Id {
 	return tree.nodes[element].kind == .FieldInit ? Node_Id(tree.nodes[element].slots[0]) : element
 }
 
+// `Pair :: struct($A: typeid, $B: typeid) {...}`: a struct or union that has parameters, so it is a template and not a type
+is_generic_record :: proc(tree: ^Tree, declaration: Node_Id) -> bool {
+	node := tree.nodes[declaration]
+	return (node.kind == .StructDeclaration || node.kind == .UnionDeclaration) && node.slots[1] != 0
+}
+
+// the instance a struct or union type is, if it came from a generic one
+instance_of :: proc(tree: ^Tree, type: Type) -> (instance: ^Instance, ok: bool) {
+	declaration := tree.type_entries[type].declaration
+	if declaration == 0 do return nil, false
+	for &candidate in tree.instances do if candidate.declaration == declaration do return &candidate, true
+	return nil, false
+}
+
 // a generic procedure has parameter types with a `$T` in them
 is_generic :: proc(tree: ^Tree, procedure: Node_Id) -> bool {
 	for parameter in list_items(tree, tree.nodes[procedure].slots[0]) {
@@ -264,6 +294,9 @@ has_polymorphic_type :: proc(tree: ^Tree, type_node: Node_Id) -> bool {
 	#partial switch node.kind {
 	case .PolymorphicType:
 		return true
+	case .GenericType:
+		for argument in list_items(tree, node.slots[0]) do if has_polymorphic_type(tree, argument) do return true
+		return false
 	case .ArrayType, .SoaArrayType:
 		return has_polymorphic_type(tree, Node_Id(node.slots[1]))
 	case .SliceType, .DynamicArrayType, .PointerType:

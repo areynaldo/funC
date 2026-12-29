@@ -125,7 +125,7 @@ program_for :: proc(tree: ^lang.Tree, items: []lang.Node_Id, meta: lang.Node_Id)
 	chosen := make([dynamic]lang.Node_Id, context.temp_allocator)
 	for item in items {
 		declaration := lang.unwrap(tree, item)
-		if declaration != 0 && (tree.nodes[declaration].kind == .Import || needed[item]) && !lang.has_directive(tree, item, "meta") {
+		if declaration != 0 && (is_kept_import(tree, declaration) || needed[item]) && !lang.has_directive(tree, item, "meta") {
 			append(&chosen, item)
 		}
 	}
@@ -133,6 +133,15 @@ program_for :: proc(tree: ^lang.Tree, items: []lang.Node_Id, meta: lang.Node_Id)
 	main.atom = lang.intern(&tree.atoms, "main")
 	append(&chosen, lang.add_node(tree, main))
 	return lang.add_node(tree, lang.Node{kind = .File, atom = tree.nodes[lang.unwrap(tree, meta)].atom, slots = {u32(lang.add_list(tree, chosen[:])), 0, 0}})
+}
+
+// A package that is part of the compiler (`core:fmt`) or used by its prefixed names (`core:strings`) stays an import. One
+// written in funC and brought in by resolve_packages (`vendor:raylib`) is already in the items as declarations, and
+// what the metaprogram needs of them comes with it: the import would only be looked for again
+is_kept_import :: proc(tree: ^lang.Tree, declaration: lang.Node_Id) -> bool {
+	if tree.nodes[declaration].kind != .Import do return false
+	path := lang.atom_text(tree, tree.nodes[declaration].atom)
+	return lang.find_package(path) != nil || strings.has_prefix(path, "core:")
 }
 
 // ---- running ----

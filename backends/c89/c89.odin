@@ -58,7 +58,9 @@ Generator :: struct {
 	bounds_checks:         bool, // off inside `#no_bounds_check`
 	uses_string:           bool, // which headers the code turned out to need
 	uses_standard_library: bool,
-	defers:                [dynamic]lang.Node_Id, // the statements waiting to run when the blocks around end
+	defers:                [dynamic]Deferred, // the statements waiting to run when the blocks around end
+	context_saves:         int, // how many times a block saved `context` to put it back at its end: the number in `funC_saved_context_N`
+	emitting_defers:       bool, // the deferred statements are being written, at the end of a block or a way out of it
 	break_mark:            int, // how many of them a `break` leaves behind, and a `continue`
 	continue_mark:         int,
 	literal_names:        map[lang.Node_Id]string, // the array behind each slice literal
@@ -97,7 +99,7 @@ generate :: proc(tree: ^lang.Tree, root: lang.Node_Id, diagnostics: ^[dynamic]la
 		temporary          = scratch.allocator,
 		defined_types      = make(map[lang.Type]bool, scratch.allocator),
 		defined_helpers    = make(map[string]bool, scratch.allocator),
-		defers             = make([dynamic]lang.Node_Id, scratch.allocator),
+		defers             = make([dynamic]Deferred, scratch.allocator),
 		hoisted            = make([dynamic]string, scratch.allocator),
 		kept               = make([dynamic]Kept, scratch.allocator),
 		literal_names      = make(map[lang.Node_Id]string, scratch.allocator),
@@ -168,17 +170,28 @@ write_types :: proc(generator: ^Generator) {
 		node := tree.nodes[declaration]
 		#partial switch node.kind {
 		case .StructDeclaration, .UnionDeclaration:
-			if .Foreign in node.flags do continue // declared by its header
+			if .Foreign in node.flags || lang.is_generic_record(tree, declaration) do continue // declared by its header, or only a template
 			fmt.sbprintf(&generator.type_definitions, "typedef struct %s %s;\n", c_name(generator, node.atom), c_name(generator, node.atom))
 		case .EnumDeclaration:
 			define_type(generator, tree.types[declaration])
 		}
 	}
+	// what generic structs and unions were instantiated as: named first like the others, so they can point at themselves
+	for instance in tree.instances do if is_record_declaration(tree, instance.declaration) {
+		name := declaration_name(generator, instance.declaration)
+		fmt.sbprintf(&generator.type_definitions, "typedef struct %s %s;\n", name, name)
+	}
 	for declaration in generator.declarations {
 		#partial switch tree.nodes[declaration].kind {
-		case .StructDeclaration, .UnionDeclaration: define_type(generator, tree.types[declaration])
+		case .StructDeclaration, .UnionDeclaration: if !lang.is_generic_record(tree, declaration) do define_type(generator, tree.types[declaration])
 		}
 	}
+	for instance in tree.instances do if is_record_declaration(tree, instance.declaration) do define_type(generator, tree.types[instance.declaration])
+}
+
+is_record_declaration :: proc(tree: ^lang.Tree, declaration: lang.Node_Id) -> bool {
+	kind := tree.nodes[declaration].kind
+	return kind == .StructDeclaration || kind == .UnionDeclaration
 }
 
 // the procedures declared, and the instances of the generic ones
@@ -189,7 +202,7 @@ find_procedures :: proc(generator: ^Generator) -> [dynamic]lang.Node_Id {
 		node := tree.nodes[declaration]
 		if node.kind == .FunctionDeclaration && !lang.is_generic(tree, declaration) && .Foreign not_in node.flags do append(&procedures, declaration)
 	}
-	for instance in tree.instances do append(&procedures, instance.declaration)
+	for instance in tree.instances do if !is_record_declaration(tree, instance.declaration) do append(&procedures, instance.declaration)
 	return procedures
 }
 
@@ -318,11 +331,18 @@ c_name :: proc(generator: ^Generator, atom: lang.Atom) -> string {
 	return remember(&generator.c_names, int(atom), name)
 }
 
-// an instance of a generic procedure is `name__0`, `name__1`: told apart by where it is in tree.instances
+// An instance of a generic procedure, struct or union is `name__0`, `name__1`: told apart by where it is in tree.instances.
+// (Its own name in the tree is how it is written, `Pair(i32, f32)`, which C can't have.)
+declaration_name :: proc(generator: ^Generator, declaration: lang.Node_Id) -> string {
+	tree := generator.tree
+	for instance, index in tree.instances do if instance.declaration == declaration {
+		return temporary(generator, "%s__%d", c_name(generator, tree.nodes[instance.generic].atom), index)
+	}
+	return c_name(generator, tree.nodes[declaration].atom)
+}
+
 procedure_name :: proc(generator: ^Generator, declaration: lang.Node_Id) -> string {
-	name := c_name(generator, generator.tree.nodes[declaration].atom)
-	for instance, index in generator.tree.instances do if instance.declaration == declaration do return temporary(generator, "%s__%d", name, index)
-	return name
+	return declaration_name(generator, declaration)
 }
 
 // `static long fib(long n)`

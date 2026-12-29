@@ -47,6 +47,8 @@ Node_Kind :: enum u8 {
 	ConstantDeclaration,
 	Parameter, // a procedure parameter or a struct field
 	EnumMember,
+	QualifiedType, // `rl.Color`: a type of an imported package. Before Type, whose name it starts with
+	GenericType, // `Pair(i32, f32)`: a generic struct or union given its arguments. Before Type, whose name it starts with
 	Type,
 	PolymorphicType, // `$T`: a parameter type a generic procedure is instantiated with
 	ElseIf, // the `otherwise` of an `if` that is another `if`; before Block, which could take the `if` for its first statement
@@ -168,6 +170,8 @@ Tree :: struct {
 	type_lookup: map[[4]u32]Type,
 	type_lists: [dynamic]Type, // procedure parameters: a count followed by that many types
 	instances: [dynamic]Instance, // the generic procedures instantiated by check
+	packages: [dynamic]Package_Declaration, // which package each declaration brought in by resolve_packages came from
+	warnings: [dynamic]Diagnostic, // what check found that is allowed but suspicious (an unused variable): not errors, so not in the diagnostics
 	tokens: [dynamic]Token, // what each piece of the parsed text is, for highlighting
 	uids: [dynamic]Node_Uid, // per node, kept across parses of the same document (identity.odin)
 	annotations: [dynamic]Annotation_Table, // per registered key, what its nodes carry, by uid (annotations.odin)
@@ -221,7 +225,9 @@ tree_setup :: proc(tree: ^Tree) {
 	tree.type_lists = make([dynamic]Type, allocator)
 	append(&tree.type_lists, 0) // index 0 = no parameters
 	tree.instances = make([dynamic]Instance, allocator)
-	for kind in Type_Kind.Invalid ..= Type_Kind.Allocator do intern_type(tree, kind) // their ids are their kinds
+	tree.packages = make([dynamic]Package_Declaration, allocator)
+	tree.warnings = make([dynamic]Diagnostic, allocator)
+	for kind in Type_Kind.Invalid ..= Type_Kind.Context do intern_type(tree, kind) // their ids are their kinds
 	tree.tokens = make([dynamic]Token, allocator)
 	tree.uids = make([dynamic]Node_Uid, allocator)
 	tree.annotations = make([dynamic]Annotation_Table, allocator)
@@ -289,13 +295,15 @@ EXPRESSION :: BINARY + UNARY + bit_set[Node_Kind] {
 	.ProcedureLiteral, .FunctionCall, .Selector, .Index, .SliceExpression, .Dereference, .OrReturn, .CompositeLiteral,
 	.CallerName, .Identifier, .StringLiteral, .CharLiteral, .FloatLiteral, .IntegerLiteral,
 }
-TYPE :: bit_set[Node_Kind]{.Type, .PolymorphicType, .ArrayType, .SoaArrayType, .SliceType, .VariadicType, .DynamicArrayType, .MapType, .PointerType, .ProcedureType, .TupleType}
+TYPE :: bit_set[Node_Kind]{.QualifiedType, .GenericType, .Type, .PolymorphicType, .ArrayType, .SoaArrayType, .SliceType, .VariadicType, .DynamicArrayType, .MapType, .PointerType, .ProcedureType, .TupleType}
 // what `return` takes: a value, or several
 RETURN_VALUE :: EXPRESSION + bit_set[Node_Kind]{.Tuple}
 // the types that start with something no expression starts with, so they can stand where an
 // expression does: `make([]int, 4)`, `case []int:`. A plain `Type` is a name, which reads as an Identifier
 TYPE_ARGUMENT :: bit_set[Node_Kind]{.ArrayType, .SoaArrayType, .SliceType, .DynamicArrayType, .MapType, .PointerType, .ProcedureType}
 EXPRESSION_OR_TYPE :: EXPRESSION + TYPE_ARGUMENT
+// what a generic type is given: types and constants, or the `$T` of a generic procedure that matches a type against `Pair($A, $B)`
+GENERIC_ARGUMENT :: EXPRESSION_OR_TYPE + bit_set[Node_Kind]{.PolymorphicType}
 // Unparsed is allowed where whole lines are: syntaxes with an Unparsed rule (like .func) can read it back
 STATEMENT :: bit_set[Node_Kind] {
 	.Unparsed, .Directive, .VariableDeclaration, .TypedVariable, .MultiVariable, .NoBoundsCheck,
@@ -367,6 +375,8 @@ KIND_NAMES := [Node_Kind]string {
 	.ConstantDeclaration = "const",
 	.Parameter           = "param",
 	.EnumMember          = "member",
+	.QualifiedType       = "qualified_type",
+	.GenericType         = "generic_type",
 	.Type                = "type",
 	.PolymorphicType     = "poly",
 	.ArrayType           = "array",
@@ -463,12 +473,12 @@ FIELDS := #partial [Node_Kind][]Field {
 	.Unparsed            = {{"text", .Atom, 0, {}, false}},
 	.File                = {{"package", .Atom, 0, {}, false}, {"declarations", .List, 0, DECLARATION, false}},
 	.Directive           = {{"name", .Atom, 0, {}, false}, {"arguments", .List, 0, EXPRESSION_OR_TYPE, false}, {"target", .Child, 1, DECLARATION + STATEMENT, true}},
-	.Import              = {{"path", .Atom, 0, {}, false}},
+	.Import              = {{"alias", .Child, 0, {.Identifier}, true}, {"path", .Atom, 0, {}, false}},
 	.VariableDeclaration = {{"name", .Atom, 0, {}, false}, {"value", .Child, 0, EXPRESSION, false}},
 	.TypedVariable       = {{"name", .Atom, 0, {}, false}, {"type", .Child, 0, TYPE, false}, {"value", .Child, 1, EXPRESSION, true}},
 	.MultiVariable       = {{"names", .List, 0, {.Identifier}, false}, {"value", .Child, 1, EXPRESSION, false}},
-	.StructDeclaration   = {{"name", .Atom, 0, {}, false}, {"fields", .List, 0, {.Parameter}, false}},
-	.UnionDeclaration    = {{"name", .Atom, 0, {}, false}, {"variants", .List, 0, TYPE, false}},
+	.StructDeclaration   = {{"name", .Atom, 0, {}, false}, {"parameters", .List, 1, {.Parameter}, true}, {"fields", .List, 0, {.Parameter}, false}},
+	.UnionDeclaration    = {{"name", .Atom, 0, {}, false}, {"parameters", .List, 1, {.Parameter}, true}, {"variants", .List, 0, TYPE, false}},
 	.EnumDeclaration     = {{"name", .Atom, 0, {}, false}, {"members", .List, 0, {.EnumMember}, false}},
 	.BitSetDeclaration   = {{"name", .Atom, 0, {}, false}, {"element", .Child, 0, TYPE, false}},
 	.DistinctDeclaration = {{"name", .Atom, 0, {}, false}, {"base", .Child, 0, TYPE, false}},
@@ -482,6 +492,8 @@ FIELDS := #partial [Node_Kind][]Field {
 	.ConstantDeclaration = {{"name", .Atom, 0, {}, false}, {"value", .Child, 0, EXPRESSION, false}},
 	.Parameter           = {{"name", .Atom, 0, {}, false}, {"type", .Child, 0, TYPE, false}},
 	.EnumMember          = {{"name", .Atom, 0, {}, false}, {"value", .Child, 0, EXPRESSION, true}},
+	.QualifiedType       = {{"package", .Child, 0, {.Identifier}, false}, {"name", .Atom, 0, {}, false}},
+	.GenericType         = {{"name", .Atom, 0, {}, false}, {"arguments", .List, 0, GENERIC_ARGUMENT, false}},
 	.Type                = NAME_ONLY,
 	.PolymorphicType     = NAME_ONLY,
 	.ArrayType           = {{"length", .Child, 0, EXPRESSION, false}, {"element", .Child, 1, TYPE, false}},
@@ -637,16 +649,20 @@ Alternate :: struct {
 	not_imported: bool, // `unless imported`: not when the first item is the name of an imported package (`fmt.println(x)` is a call of println)
 }
 
-// is `node` a plain name that an import in the tree gives: `fmt` for `import "core:fmt"`
+// is `node` a plain name that an import in the tree gives: `fmt` for `import "core:fmt"`, `rl` for `import rl "vendor:raylib"`
 names_import :: proc(tree: ^Tree, node: Node_Id) -> bool {
 	if tree.nodes[node].kind != .Identifier do return false
 	name := atom_text(tree, tree.nodes[node].atom)
 	for index in 0 ..< len(tree.nodes) do if tree.nodes[index].kind == .Import {
-		path := atom_text(tree, tree.nodes[index].atom)
-		if cut := strings.last_index_any(path, ":/"); cut >= 0 do path = path[cut + 1:]
-		if path == name do return true
+		if import_name(tree, Node_Id(index)) == name do return true
 	}
 	return false
+}
+
+// the name an import gives its package in this file: the alias if there is one, else the last part of the path
+import_name :: proc(tree: ^Tree, import_node: Node_Id) -> string {
+	if alias := Node_Id(tree.nodes[import_node].slots[0]); alias != 0 do return atom_text(tree, tree.nodes[alias].atom)
+	return package_alias(atom_text(tree, tree.nodes[import_node].atom))
 }
 
 Syntax :: struct {
@@ -705,6 +721,16 @@ Diagnostic_Code :: enum u8 {
 	Invalid_Syntax, // a syntax file is wrong: `detail` says how
 	Unsupported, // a backend can't compile this yet: `detail` says what
 	Too_Deep, // brackets or blocks nested past MAX_NESTING: the program is read no further
+	// warnings: code that is allowed, and probably not what was meant. They come after the errors so the numbers of those stay put
+	Unused_Variable,
+	Unused_Import,
+}
+
+// An error stops the program from being compiled; a warning doesn't. Warnings are kept in tree.warnings, apart from the
+// diagnostics that check reports, so that "no diagnostics" keeps meaning "this program is fine" for everyone who asks
+Severity :: enum u8 {
+	Error,
+	Warning,
 }
 
 // How deep one expression or block may nest. Real programs stay under 30. It keeps a damaged or hostile input
@@ -723,6 +749,7 @@ Expectation :: struct {
 // Strings are borrowed: from the tree's atoms, the source, or the syntax
 Diagnostic :: struct {
 	code:           Diagnostic_Code,
+	severity:       Severity,
 	start:          u32,
 	end:            u32,
 	name:           string,
@@ -807,6 +834,10 @@ diagnostic_message :: proc(diagnostic: Diagnostic, allocator := context.temp_all
 		fmt.sbprintf(&builder, "unknown type `%s`", diagnostic.name)
 	case .Reserved_Name:
 		fmt.sbprintf(&builder, "`%s` is reserved, pick another name", diagnostic.name)
+	case .Unused_Variable:
+		fmt.sbprintf(&builder, "`%s` is declared but never used", diagnostic.name)
+	case .Unused_Import:
+		fmt.sbprintf(&builder, "`%s` is imported but never used", diagnostic.name)
 	case .Type_Error, .Invalid_Syntax, .Unsupported:
 		strings.write_string(&builder, diagnostic.detail)
 	}

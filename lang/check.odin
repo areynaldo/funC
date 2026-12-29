@@ -7,6 +7,7 @@ package lang
 
 import "base:runtime"
 import "core:fmt"
+import "core:slice"
 import "core:strings"
 
 Package_Member :: struct {
@@ -30,8 +31,11 @@ find_package :: proc(path: string) -> ^Known_Package {
 	return nil
 }
 
-// A package written in funC puts `name_` in front of what it declares: `import "core:strings"` brings in `strings_contains`
-declares_package_names :: proc(tree: ^Tree, declarations: []Node_Id, alias: string) -> bool {
+// Is there a package written in funC under this name: declarations that came from it (tree.packages), or ones with
+// `name_` in front, like `import "core:strings"` bringing in `strings_contains`
+declares_package_names :: proc(tree: ^Tree, declarations: []Node_Id, name, prefix: string) -> bool {
+	for tag in tree.packages do if atom_text(tree, tag.name) == name do return true
+	alias := prefix
 	for declaration in declarations {
 		node := tree.nodes[declaration]
 		if node.kind != .FunctionDeclaration && node.kind != .ConstantDeclaration do continue
@@ -47,8 +51,17 @@ package_alias :: proc(path: string) -> string {
 	return path[cut + 1:]
 }
 
-// names that are always there and can't be declared again
-CONSTANTS :: [?]string{"true", "false", "nil"}
+// names that are always there and can't be declared again. `context` is the one that is a variable: assigning to its
+// fields changes what the rest of the block (and everything it calls) sees
+CONSTANTS :: [?]string{"true", "false", "nil", "context"}
+
+// what `context` holds, and the type of each field
+Context_Field :: struct {
+	name: string,
+	type: Type,
+}
+
+CONTEXT_FIELDS := [?]Context_Field{{"allocator", TYPE_ALLOCATOR}, {"user_ptr", Type(Type_Kind.RawPtr)}}
 
 // The procedures the language itself provides: one row each, for the checker and every backend.
 // A new one is a row here, a case in check_builtin and a case in a backend's builtin_value.
@@ -89,6 +102,10 @@ Symbol :: struct {
 	node:     Node_Id, // the declaration; 0 for constants like `true` and for type parameters
 	type:     Type, // a variable's or constant's type, the type a Type_Name stands for
 	shadowed: i32, // the symbol of the same name that this one hides, as an index into Checker.symbols plus one; 0 for none
+	owner:     Atom, // the package a declaration came from (resolve_packages), as the file names it; 0 for the file's own
+	qualified: bool, // `import rl "..."`: reached only as `rl.Name`, and by the package's own code
+	resolved:  bool, // a Package whose declarations are in the file (written in funC), so a member it lacks is an error
+	used:      bool, // looked up at least once: what is never used gets a warning
 }
 
 Checker :: struct {
@@ -101,7 +118,7 @@ Checker :: struct {
 	// symbols in this range can't be seen: a procedure literal or a generic instance sees only the file's own names
 	hidden_start: int,
 	hidden_end:   int,
-	reserved:     [len(CONSTANTS)]Atom, // `true`, `false` and `nil` as atoms
+	reserved:     [len(CONSTANTS)]Atom, // `true`, `false`, `nil` and `context` as atoms
 	diagnostics:  ^[dynamic]Diagnostic,
 	temporary:    runtime.Allocator, // scratch, gone when check returns
 	procedure:    Node_Id, // the one whose body is being checked
@@ -111,6 +128,10 @@ Checker :: struct {
 	variadic_allowed: Node_Id, // the `..T` the parameter being resolved may be
 	or_return_allowed: Node_Id, // the one `or_return` the statement being checked may hold: the whole of its right side
 	file_symbols: int, // how many symbols are the file's own: what an instantiated procedure sees
+	owner:        Atom, // the package whose declaration is being checked: its own names come first. 0 for the file
+	package_symbols: map[Atom]int, // the symbol of each package name, as an index into `symbols`: using what a flat import brought in uses the import
+	instances:    int, // how many generic instances are being checked: their locals are not warned about, once per instance
+	package_of:   map[Node_Id]Package_Declaration, // from tree.packages
 }
 
 check :: proc(tree: ^Tree, root: Node_Id, diagnostics: ^[dynamic]Diagnostic) {
@@ -126,9 +147,16 @@ check :: proc(tree: ^Tree, root: Node_Id, diagnostics: ^[dynamic]Diagnostic) {
 		temporary   = scratch.allocator,
 	}
 	grow_columns(tree)
+	checker.package_of = make(map[Node_Id]Package_Declaration, len(tree.packages), scratch.allocator)
+	checker.package_symbols = make(map[Atom]int, scratch.allocator)
+	for tag in tree.packages do checker.package_of[tag.declaration] = tag
 	for name, index in CONSTANTS {
 		checker.reserved[index] = intern(&tree.atoms, name)
-		push_symbol(&checker, {name = checker.reserved[index], kind = .Constant, type = name == "nil" ? TYPE_NIL : TYPE_BOOL})
+		switch name {
+		case "context": push_symbol(&checker, {name = checker.reserved[index], kind = .Variable, type = TYPE_CONTEXT})
+		case "nil":     push_symbol(&checker, {name = checker.reserved[index], kind = .Constant, type = TYPE_NIL})
+		case:           push_symbol(&checker, {name = checker.reserved[index], kind = .Constant, type = TYPE_BOOL})
+		}
 	}
 	file_scope := len(checker.symbols)
 	// directives are checked as themselves; every other pass sees the declarations they're attached to
@@ -140,37 +168,58 @@ check :: proc(tree: ^Tree, root: Node_Id, diagnostics: ^[dynamic]Diagnostic) {
 		#partial switch node.kind {
 		case .Import:
 			path := atom_text(tree, node.atom)
-			if find_package(path) == nil && !declares_package_names(tree, declarations, package_alias(path)) do report(&checker, .Unknown_Package, declaration, path)
-			declare(&checker, file_scope, intern(&tree.atoms, package_alias(path)), .Package, declaration, TYPE_INVALID)
+			name := import_name(tree, declaration)
+			if find_package(path) == nil && !declares_package_names(tree, declarations, name, package_alias(path)) do report(&checker, .Unknown_Package, declaration, path)
+			symbols_before := len(checker.symbols)
+			declare(&checker, file_scope, intern(&tree.atoms, name), .Package, declaration, TYPE_INVALID)
+			if len(checker.symbols) > symbols_before {
+				checker.symbols[symbols_before].resolved = find_package(path) == nil && declares_package_names(tree, declarations, name, package_alias(path))
+				checker.package_symbols[checker.symbols[symbols_before].name] = symbols_before
+			}
 		case .FunctionDeclaration:
-			declare(&checker, file_scope, node.atom, .Procedure, declaration, TYPE_INVALID)
+			declare_in_file(&checker, file_scope, declaration, .Procedure, TYPE_INVALID)
 		case .StructDeclaration, .UnionDeclaration, .EnumDeclaration, .BitSetDeclaration, .DistinctDeclaration:
+			if is_generic_record(tree, declaration) {
+				// a template: no type of its own, only the instances that uses ask for (check_generics.odin)
+				declare_in_file(&checker, file_scope, declaration, .Type_Name, TYPE_INVALID)
+				continue
+			}
 			type := intern_type(tree, DECLARED_TYPE_KINDS[node.kind], 0, 0, declaration)
 			tree.types[declaration] = type
-			declare(&checker, file_scope, node.atom, .Type_Name, declaration, type)
+			declare_in_file(&checker, file_scope, declaration, .Type_Name, type)
 		case .AliasDeclaration:
 			tree.types[declaration] = TYPE_NIL // not worked out yet: named_type does it when the name is first used
-			declare(&checker, file_scope, node.atom, .Type_Name, declaration, TYPE_INVALID)
+			declare_in_file(&checker, file_scope, declaration, .Type_Name, TYPE_INVALID)
 		}
 	}
 	// then constants, which array lengths and enum values may use; then what the types are made of,
 	// the procedures' signatures, and the variables, which exist from where they're declared
 	for declaration in declarations do if tree.nodes[declaration].kind == .ConstantDeclaration {
+		enter_package(&checker, declaration)
 		check_constant(&checker, file_scope, declaration)
 	}
+	enter_package(&checker, 0)
 	check_directives(&checker, tree.nodes[root].slots[0])
 	for declaration in declarations {
-		if tree.nodes[declaration].kind == .AliasDeclaration do named_type(&checker, Symbol{kind = .Type_Name, node = declaration})
+		if tree.nodes[declaration].kind == .AliasDeclaration {
+			enter_package(&checker, declaration)
+			named_type(&checker, Symbol{kind = .Type_Name, node = declaration})
+		}
 	}
-	for declaration in declarations do check_type_declaration(&checker, declaration)
+	for declaration in declarations {
+		enter_package(&checker, declaration)
+		check_type_declaration(&checker, declaration)
+	}
 	for declaration in declarations {
 		if tree.nodes[declaration].kind == .FunctionDeclaration && !is_generic(tree, declaration) {
+			enter_package(&checker, declaration)
 			check_signature(&checker, declaration)
 		}
 	}
 	for declaration in declarations {
 		#partial switch tree.nodes[declaration].kind {
 		case .VariableDeclaration, .TypedVariable:
+			enter_package(&checker, declaration)
 			check_variable(&checker, file_scope, declaration)
 			checker.file_symbols = len(checker.symbols)
 		}
@@ -178,9 +227,32 @@ check :: proc(tree: ^Tree, root: Node_Id, diagnostics: ^[dynamic]Diagnostic) {
 	checker.file_symbols = len(checker.symbols)
 	for declaration in declarations {
 		if tree.nodes[declaration].kind == .FunctionDeclaration && !is_generic(tree, declaration) {
+			enter_package(&checker, declaration)
 			check_procedure(&checker, declaration)
 		}
 	}
+	enter_package(&checker, 0)
+	warn_unused_imports(&checker)
+	// found as scopes ended, innermost first: in the order of the file is how they are read
+	slice.stable_sort_by(tree.warnings[:], proc(a, b: Diagnostic) -> bool {return a.start < b.start})
+}
+
+// an `import` that nothing in the file reaches: not the name of the package, and none of what a flat import brought in
+warn_unused_imports :: proc(checker: ^Checker) {
+	for symbol in checker.symbols[:] do if symbol.kind == .Package && !symbol.used && symbol.node != 0 && symbol.node not_in checker.package_of {
+		report_warning(checker, .Unused_Import, symbol.node, atom_text(checker.tree, symbol.name))
+	}
+}
+
+// from here on a name is looked up from inside the package `declaration` came from (the file itself for 0)
+enter_package :: proc(checker: ^Checker, declaration: Node_Id) {
+	checker.owner = checker.package_of[declaration].name if declaration != 0 else 0
+}
+
+// a name declared at file scope, tagged with the package it came from
+declare_in_file :: proc(checker: ^Checker, file_scope: int, declaration: Node_Id, kind: Symbol_Kind, type: Type) {
+	tag := checker.package_of[declaration]
+	declare(checker, file_scope, checker.tree.nodes[declaration].atom, kind, declaration, type, tag.name, tag.qualified)
 }
 
 DECLARED_TYPE_KINDS := #partial [Node_Kind]Type_Kind {
@@ -225,7 +297,7 @@ undefined_name :: proc(checker: ^Checker, node: Node_Id, name: string) {
 		append(&candidates, atom_text(checker.tree, symbol.name))
 	}
 	for builtin in BUILTINS do append(&candidates, builtin.name)
-	for primitive in Type_Kind.Bool ..= Type_Kind.Allocator do append(&candidates, PRIMITIVE_NAMES[primitive])
+	for primitive in Type_Kind.Bool ..= Type_Kind.Context do append(&candidates, PRIMITIVE_NAMES[primitive])
 	suggest_similar(checker, diagnostic, "name", name, candidates[:])
 }
 
@@ -269,35 +341,90 @@ push_symbol :: proc(checker: ^Checker, symbol: Symbol) {
 	checker.innermost[symbol.name] = i32(len(checker.symbols))
 }
 
-// the end of a scope: its names go, and what they hid is in sight again
+// the end of a scope: its names go, and what they hid is in sight again. A variable that was declared and never looked at
+// gets a warning (not one starting with `_`, not in a generic instance where it would be said once for each)
 pop_scope :: proc(checker: ^Checker, scope_start: int) {
-	#reverse for symbol in checker.symbols[scope_start:] do checker.innermost[symbol.name] = symbol.shadowed
+	#reverse for symbol in checker.symbols[scope_start:] {
+		checker.innermost[symbol.name] = symbol.shadowed
+		if symbol.kind == .Variable && !symbol.used && symbol.node != 0 && checker.instances == 0 && checker.owner == 0 {
+			kind := checker.tree.nodes[symbol.node].kind
+			name := atom_text(checker.tree, symbol.name)
+			if (kind == .VariableDeclaration || kind == .TypedVariable) && !strings.has_prefix(name, "_") do report_warning(checker, .Unused_Variable, symbol.node, name)
+		}
+	}
 	resize(&checker.symbols, scope_start)
+}
+
+// a warning goes in tree.warnings, in the order found, apart from the errors
+report_warning :: proc(checker: ^Checker, code: Diagnostic_Code, node: Node_Id, name: string) {
+	nodes := checker.tree.nodes
+	append(&checker.tree.warnings, Diagnostic{code = code, severity = .Warning, start = nodes[node].start, end = nodes[node].end, name = name})
 }
 
 is_visible :: proc(checker: ^Checker, index: int) -> bool {
 	return index < checker.hidden_start || index >= checker.hidden_end
 }
 
-// `scope_start` is where the scope being filled began: a name twice in it is a mistake, a name in an outer one is not
-declare :: proc(checker: ^Checker, scope_start: int, name: Atom, kind: Symbol_Kind, node: Node_Id, type: Type) {
+// `scope_start` is where the scope being filled began: a name twice in it is a mistake, a name in an outer one is not.
+// Two packages can each have a `Color` when one of them is reached by an alias, but C has one namespace: unless
+// both come from a header (`#foreign`), the second is refused
+declare :: proc(checker: ^Checker, scope_start: int, name: Atom, kind: Symbol_Kind, node: Node_Id, type: Type, owner := Atom(0), qualified := false) {
 	for reserved in checker.reserved {
 		if name == reserved {
 			report(checker, .Reserved_Name, node, atom_text(checker.tree, name))
 			return
 		}
 	}
-	if int(name) < len(checker.innermost) && int(checker.innermost[name]) > scope_start {
-		report(checker, .Duplicate_Name, node, atom_text(checker.tree, name))
-		return
+	if int(name) < len(checker.innermost) {
+		for next := int(checker.innermost[name]); next > scope_start; next = int(checker.symbols[next - 1].shadowed) {
+			earlier := checker.symbols[next - 1]
+			if earlier.owner == owner || (!earlier.qualified && !qualified) {
+				report(checker, .Duplicate_Name, node, atom_text(checker.tree, name))
+				return
+			}
+			if !both_foreign(checker.tree, earlier.node, node) {
+				diagnostic := report(checker, .Duplicate_Name, node, atom_text(checker.tree, name))
+				diagnostic.help = note(checker, "C has one namespace: this and the `%s` of package `%s` would be the same name there", atom_text(checker.tree, name), atom_text(checker.tree, earlier.owner))
+				return
+			}
+		}
 	}
-	push_symbol(checker, {name = name, kind = kind, node = node, type = type})
+	push_symbol(checker, {name = name, kind = kind, node = node, type = type, owner = owner, qualified = qualified})
 }
 
+both_foreign :: proc(tree: ^Tree, first, second: Node_Id) -> bool {
+	return first != 0 && second != 0 && .Foreign in tree.nodes[first].flags && .Foreign in tree.nodes[second].flags
+}
+
+// The symbol a name stands for here. Inside a package its own names come first, so its code says `Color` and
+// means its own whatever the importing file declares; the file sees what isn't hidden behind an alias
 lookup :: proc(checker: ^Checker, name: Atom) -> (Symbol, bool) {
 	if int(name) >= len(checker.innermost) do return {}, false
+	if checker.owner != 0 do for index := int(checker.innermost[name]) - 1; index >= 0; index = int(checker.symbols[index].shadowed) - 1 {
+		if is_visible(checker, index) && checker.symbols[index].owner == checker.owner do return use_symbol(checker, index), true
+	}
 	for index := int(checker.innermost[name]) - 1; index >= 0; index = int(checker.symbols[index].shadowed) - 1 {
-		if is_visible(checker, index) do return checker.symbols[index], true
+		symbol := checker.symbols[index]
+		if is_visible(checker, index) && !(symbol.qualified && symbol.owner != checker.owner) do return use_symbol(checker, index), true
+	}
+	return {}, false
+}
+
+// the symbol, now that something looked at it. What a flat import brought in uses the import it came with
+use_symbol :: proc(checker: ^Checker, index: int) -> Symbol {
+	checker.symbols[index].used = true
+	symbol := checker.symbols[index]
+	if symbol.owner != 0 && symbol.owner != checker.owner {
+		if package_index, found := checker.package_symbols[symbol.owner]; found do checker.symbols[package_index].used = true
+	}
+	return symbol
+}
+
+// `rl.Color`: the symbol `name` in the package the file calls `owner`
+lookup_in_package :: proc(checker: ^Checker, owner, name: Atom) -> (Symbol, bool) {
+	if int(name) >= len(checker.innermost) do return {}, false
+	for index := int(checker.innermost[name]) - 1; index >= 0; index = int(checker.symbols[index].shadowed) - 1 {
+		if is_visible(checker, index) && checker.symbols[index].owner == owner do return use_symbol(checker, index), true
 	}
 	return {}, false
 }
@@ -309,15 +436,19 @@ resolve_type :: proc(checker: ^Checker, type_node: Node_Id) -> Type {
 	node := tree.nodes[type_node]
 	type := TYPE_INVALID
 	#partial switch node.kind {
+	case .GenericType:
+		type = generic_type(checker, type_node, node.atom, list_items(tree, node.slots[0]))
 	case .Type, .PolymorphicType:
 		name := atom_text(tree, node.atom)
 		if symbol, found := lookup(checker, node.atom); found && symbol.kind == .Type_Name {
-			type = named_type(checker, symbol)
+			type = named_type_of_name(checker, type_node, symbol)
 		} else if primitive, is_primitive := primitive_type(name); is_primitive {
 			type = primitive
 		} else {
 			unknown_type(checker, type_node, name)
 		}
+	case .QualifiedType:
+		type = qualified_type(checker, type_node, Node_Id(node.slots[0]), node.atom)
 	case .ArrayType, .SoaArrayType:
 		element := resolve_type(checker, Node_Id(node.slots[1]))
 		length, ok := constant_integer(checker, Node_Id(node.slots[0]))
@@ -361,6 +492,49 @@ resolve_type :: proc(checker: ^Checker, type_node: Node_Id) -> Type {
 	return type
 }
 
+// the type a name written in a type position stands for. A generic struct or union is not a type until it has its arguments
+named_type_of_name :: proc(checker: ^Checker, node: Node_Id, symbol: Symbol) -> Type {
+	if symbol.node != 0 && is_generic_record(checker.tree, symbol.node) {
+		name := atom_text(checker.tree, symbol.name)
+		type_error(checker, node, "`%s` is generic: write its arguments, like `%s(...)`", name, name)
+		return TYPE_INVALID
+	}
+	return named_type(checker, symbol)
+}
+
+// the symbol an identifier names when it names a package: the `rl` of `rl.Color`
+package_named :: proc(checker: ^Checker, base: Node_Id) -> (symbol: Symbol, ok: bool) {
+	if checker.tree.nodes[base].kind != .Identifier do return {}, false
+	symbol, ok = lookup(checker, checker.tree.nodes[base].atom)
+	return symbol, ok && symbol.kind == .Package
+}
+
+// `rl.Color` as a type, written as a type (`QualifiedType`) or where an expression is (a `Selector`)
+qualified_type :: proc(checker: ^Checker, node, base: Node_Id, name: Atom) -> Type {
+	package_symbol, is_package := package_named(checker, base)
+	if !is_package {
+		report(checker, .Not_A_Package, base, atom_text(checker.tree, checker.tree.nodes[base].atom))
+		return TYPE_INVALID
+	}
+	if member, found := lookup_in_package(checker, package_symbol.name, name); found && member.kind == .Type_Name {
+		return named_type(checker, member)
+	}
+	unknown_member(checker, node, package_symbol, name)
+	return TYPE_INVALID
+}
+
+// `package `rl` has no `Colour``, with the closest name it does have
+unknown_member :: proc(checker: ^Checker, node: Node_Id, package_symbol: Symbol, name: Atom) {
+	tree := checker.tree
+	diagnostic := report(checker, .Unknown_Member, node, atom_text(tree, package_symbol.name), atom_text(tree, name))
+	diagnostic.label = "not found in this package"
+	candidates := make([dynamic]string, checker.temporary)
+	for symbol, index in checker.symbols do if symbol.owner == package_symbol.name && is_visible(checker, index) {
+		append(&candidates, atom_text(tree, symbol.name))
+	}
+	suggest_similar(checker, diagnostic, "member", atom_text(tree, name), candidates[:])
+}
+
 // the type a name stands for. An alias is worked out the first time it's used, wherever in the file that is
 named_type :: proc(checker: ^Checker, symbol: Symbol) -> Type {
 	tree := checker.tree
@@ -369,7 +543,11 @@ named_type :: proc(checker: ^Checker, symbol: Symbol) -> Type {
 	switch tree.types[alias] {
 	case TYPE_NIL: // not worked out yet
 		tree.types[alias] = TYPE_NONE // working on it: meeting it again means it's defined in terms of itself
-		tree.types[alias] = resolve_type(checker, Node_Id(tree.nodes[alias].slots[0]))
+		outer_package := checker.owner
+		enter_package(checker, alias) // in the package it was written in
+		resolved := resolve_type(checker, Node_Id(tree.nodes[alias].slots[0])) // first: a generic type's instance grows tree.types
+		tree.types[alias] = resolved
+		checker.owner = outer_package
 	case TYPE_NONE:
 		type_error(checker, alias, "`%s` is defined in terms of itself", atom_text(tree, tree.nodes[alias].atom))
 		return TYPE_INVALID
@@ -379,7 +557,7 @@ named_type :: proc(checker: ^Checker, symbol: Symbol) -> Type {
 
 primitive_type :: proc(name: string) -> (Type, bool) {
 	if name == "rune" do return TYPE_I32, true // a character's number: an i32
-	for kind in Type_Kind.Bool ..= Type_Kind.Allocator do if PRIMITIVE_NAMES[kind] == name do return Type(kind), true
+	for kind in Type_Kind.Bool ..= Type_Kind.Context do if PRIMITIVE_NAMES[kind] == name do return Type(kind), true
 	return TYPE_INVALID, false
 }
 
@@ -387,11 +565,21 @@ primitive_type :: proc(name: string) -> (Type, bool) {
 resolve_type_argument :: proc(checker: ^Checker, argument: Node_Id) -> Type {
 	tree := checker.tree
 	node := tree.nodes[argument]
+ 	if node.kind == .PolymorphicType do return resolve_type(checker, argument)
+	// `Pair(i32, f32)` where an expression is: a call whose callee is a generic type
+	if node.kind == .FunctionCall && tree.nodes[node.slots[0]].kind == .Identifier {
+		callee := tree.nodes[node.slots[0]]
+		if symbol, found := lookup(checker, callee.atom); found && symbol.kind == .Type_Name && symbol.node != 0 && is_generic_record(tree, symbol.node) {
+			type := generic_type(checker, argument, callee.atom, list_items(tree, node.slots[1]))
+			tree.types[argument] = type
+			return type
+		}
+	}
 	if node.kind == .Identifier {
 		name := atom_text(tree, node.atom)
 		type := TYPE_INVALID
 		if symbol, found := lookup(checker, node.atom); found && symbol.kind == .Type_Name {
-			type = named_type(checker, symbol)
+			type = named_type_of_name(checker, argument, symbol)
 		} else if name == "nil" && found {
 			type = TYPE_NIL // `case nil:` in a union switch
 		} else if primitive, is_primitive := primitive_type(name); is_primitive {
@@ -399,6 +587,11 @@ resolve_type_argument :: proc(checker: ^Checker, argument: Node_Id) -> Type {
 		} else {
 			unknown_type(checker, argument, name)
 		}
+		tree.types[argument] = type
+		return type
+	}
+	if node.kind == .Selector && tree.nodes[node.slots[0]].kind == .Identifier {
+		type := qualified_type(checker, argument, Node_Id(node.slots[0]), node.atom)
 		tree.types[argument] = type
 		return type
 	}
@@ -412,10 +605,12 @@ check_type_declaration :: proc(checker: ^Checker, declaration: Node_Id) {
 	tree := checker.tree
 	node := tree.nodes[declaration]
 	type := tree.types[declaration]
+	if is_generic_record(tree, declaration) do return
 	#partial switch node.kind {
 	case .StructDeclaration:
 		for field in list_items(tree, node.slots[0]) {
-			tree.types[field] = resolve_type(checker, Node_Id(tree.nodes[field].slots[0]))
+			resolved := resolve_type(checker, Node_Id(tree.nodes[field].slots[0]))
+			tree.types[field] = resolved
 			check_unique_member(checker, type, field)
 		}
 	case .UnionDeclaration:
@@ -442,7 +637,8 @@ check_type_declaration :: proc(checker: ^Checker, declaration: Node_Id) {
 		}
 		tree.type_entries[type].element = element
 	case .DistinctDeclaration:
-		tree.type_entries[type].element = resolve_type(checker, Node_Id(node.slots[0]))
+		base := resolve_type(checker, Node_Id(node.slots[0])) // first: it may add types, and move the table
+		tree.type_entries[type].element = base
 	}
 }
 
@@ -467,7 +663,7 @@ constant_integer :: proc(checker: ^Checker, expression: Node_Id, depth := 0) -> 
 	#partial switch node.kind {
 	case .IntegerLiteral:
 		return parse_integer(atom_text(tree, node.atom))
-	case .Identifier:
+	case .Identifier, .PolymorphicType:
 		name := atom_text(tree, node.atom)
 		if name == "true" || name == "false" do return name == "true" ? 1 : 0, true
 		symbol, found := lookup(checker, node.atom)
@@ -520,7 +716,8 @@ check_constant :: proc(checker: ^Checker, scope_start: int, declaration: Node_Id
 	node := tree.nodes[declaration]
 	type := check_value(checker, Node_Id(node.slots[0]))
 	tree.types[declaration] = type
-	declare(checker, scope_start, node.atom, .Constant, declaration, type)
+	tag := checker.package_of[declaration]
+	declare(checker, scope_start, node.atom, .Constant, declaration, type, tag.name, tag.qualified)
 }
 
 // `x := value` and `x: type = value`; the new name exists after its value, so `x := x` is the outer x
@@ -548,7 +745,8 @@ check_variable :: proc(checker: ^Checker, scope_start: int, declaration: Node_Id
 		}
 	}
 	tree.types[declaration] = type
-	declare(checker, scope_start, node.atom, .Variable, declaration, type)
+	tag := checker.package_of[declaration]
+	declare(checker, scope_start, node.atom, .Variable, declaration, type, tag.name, tag.qualified)
 }
 
 // the parameter and result types, before any body: calls can come before the declaration
@@ -559,11 +757,14 @@ check_signature :: proc(checker: ^Checker, procedure: Node_Id) {
 	for parameter, index in parameters {
 		// only the last parameter may be `..T`
 		if index == len(parameters) - 1 do checker.variadic_allowed = Node_Id(tree.nodes[parameter].slots[0])
-		tree.types[parameter] = resolve_type(checker, Node_Id(tree.nodes[parameter].slots[0]))
+		// resolved first: making an instance of a generic type grows tree.types, and the slot to write must be found after
+		resolved := resolve_type(checker, Node_Id(tree.nodes[parameter].slots[0]))
+		tree.types[parameter] = resolved
 		checker.variadic_allowed = 0
 	}
 	result := Node_Id(node.slots[2])
-	tree.types[procedure] = result != 0 ? resolve_type(checker, result) : TYPE_NONE
+	result_type := result != 0 ? resolve_type(checker, result) : TYPE_NONE
+	tree.types[procedure] = result_type
 	if atom_text(tree, node.atom) == "main" && (len(parameters) > 0 || result != 0) {
 		type_error(checker, result != 0 ? result : parameters[0], "`main` can't take parameters or return a value")
 	}

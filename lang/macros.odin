@@ -73,9 +73,7 @@ expand_macros :: proc(tree: ^Tree, root: Node_Id, diagnostics: ^[dynamic]Diagnos
 		if declaration == 0 do continue
 		if tree.nodes[declaration].kind == .Import {
 			// `import "core:fmt"` makes `fmt`
-			path := atom_text(tree, tree.nodes[declaration].atom)
-			if cut := strings.last_index_any(path, ":/"); cut >= 0 do path = path[cut + 1:]
-			expander.globals[path] = true
+			expander.globals[import_name(tree, declaration)] = true
 		} else if tree.nodes[declaration].atom != 0 {
 			expander.globals[atom_text(tree, tree.nodes[declaration].atom)] = true
 		}

@@ -536,7 +536,7 @@ load_setting :: proc(loader: ^Syntax_Loader, entry: Syntax_Line) {
 		syntax.group_open, syntax.group_close = tokens[0].text, tokens[1].text
 	case:
 		// `type.f64 = double`: what this syntax calls a primitive type
-		for name, kind in PRIMITIVE_NAMES do if name != "" && strings.has_prefix(key, "type.") && name == key[len("type."):] && kind != .Allocator {
+		for name, kind in PRIMITIVE_NAMES do if name != "" && strings.has_prefix(key, "type.") && name == key[len("type."):] && kind != .Allocator && kind != .Context {
 			if value == "" || !all_words(value) {
 				loader_error(loader, entry.value_start, entry.end, "a type's spelling is one word, like `%s = double`", key)
 				return

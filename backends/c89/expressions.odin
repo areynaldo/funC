@@ -79,6 +79,7 @@ plain_value :: proc(generator: ^Generator, expression: lang.Node_Id, bare: bool)
 		switch text {
 		case "true": return "1"
 		case "false", "nil": return "0"
+		case "context": return context_variable(generator)
 		}
 		return c_name(generator, node.atom)
 	case .Negate:
@@ -353,10 +354,10 @@ conversion_text :: proc(generator: ^Generator, text: string, have, target: lang.
 	return temporary(generator, "((%s)%s)", c_type_name(generator, target), text)
 }
 
-// the allocator argument at `index`, or the heap when there is none
+// the allocator argument at `index`, or `context.allocator` when there is none
 allocator_argument :: proc(generator: ^Generator, arguments: []lang.Node_Id, index: int) -> string {
 	if index < len(arguments) do return value(generator, arguments[index], true)
-	return temporary(generator, "%s()", heap_allocator_helper(generator))
+	return default_allocator(generator)
 }
 
 // the procedures the language provides
@@ -388,14 +389,14 @@ builtin_value :: proc(generator: ^Generator, call: lang.Node_Id) -> string {
 	case "make":
 		made := lang.underlying(tree, tree.types[call])
 		if tree.type_entries[made].kind == .Map {
-			allocator := len(arguments) > 1 ? value(generator, arguments[1], true) : temporary(generator, "%s()", heap_allocator_helper(generator))
+			allocator := len(arguments) > 1 ? value(generator, arguments[1], true) : default_allocator(generator)
 			return temporary(generator, "%s(%s)", map_function(generator, made, "make"), allocator)
 		}
 		if tree.type_entries[made].kind == .Dynamic_Array {
 			// make([dynamic]T, capacity?, allocator?)
 			capacity := len(arguments) > 1 && tree.types[arguments[1]] != lang.TYPE_ALLOCATOR ? value(generator, arguments[1], true) : "0L"
 			last := len(arguments) - 1
-			allocator := last > 0 && tree.types[arguments[last]] == lang.TYPE_ALLOCATOR ? value(generator, arguments[last], true) : temporary(generator, "%s()", heap_allocator_helper(generator))
+			allocator := last > 0 && tree.types[arguments[last]] == lang.TYPE_ALLOCATOR ? value(generator, arguments[last], true) : default_allocator(generator)
 			return temporary(generator, "%s(%s, %s)", make_dynamic_helper(generator, made), capacity, allocator)
 		}
 		return temporary(generator, "%s(%s, %s)", make_slice_helper(generator, made), value(generator, arguments[1], true), allocator_argument(generator, arguments, 2))

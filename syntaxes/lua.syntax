@@ -11,12 +11,14 @@ type.f64 = number
 type.bool = boolean
 
 file   = 'module ' package declarations*line
-import = 'require ' path:string
+import = 'require ' [alias ' '] path:string
 var    = 'local ' name ' = ' value
 assign = target ' = ' value
 proc   = 'local function ' name '(' parameters*', ' ')' [': ' result] body newline 'end'
 param  = name ': ' type
 type   = name
+qualified_type = package '.' name
+generic_type = name '(' arguments*', ' ')'
 block  = indent statements*line dedent
 expr   = expression
 if     = 'if ' condition ' then' then [newline 'else~' otherwise] newline 'end'
@@ -61,8 +63,8 @@ typed_var = 'local ' name ': ' type [' = ' value]
 const  = 'const ' name ' = ' value
 alias  = 'type ' name ' = ' type
 distinct = 'distinct ' name ' = ' base
-struct = 'struct ' name ' = {' indent softline fields*','line dedent softline '}'
-union  = 'union ' name ' = ' variants*' | '
+struct = 'struct ' name ['(' parameters*', ' ')'] ' = {' indent softline fields*','line dedent softline '}'
+union  = 'union ' name ['(' parameters*', ' ')'] ' = ' variants*' | '
 enum   = 'enum ' name ' = {' members*', ' '}'
 member = name [' = ' value]
 bit_set = 'bitset ' name ' = ' element

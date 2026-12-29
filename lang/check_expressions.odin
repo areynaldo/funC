@@ -244,7 +244,7 @@ equality_type :: proc(checker: ^Checker, expression: Node_Id, left, right: Type)
 		type_error(checker, expression, "comparing needs two values of the same type, got %s and %s", phrase(checker, left), phrase(checker, right))
 	case:
 		#partial switch underlying_kind(tree, left) {
-		case .Array, .Soa_Array, .Slice, .Dynamic_Array, .Allocator, .Struct, .Union:
+		case .Array, .Soa_Array, .Slice, .Dynamic_Array, .Allocator, .Context, .Struct, .Union:
 			type_error(checker, expression, "%s can't be compared: compare its parts", phrase(checker, left))
 		}
 	}
@@ -278,17 +278,48 @@ identifier_type :: proc(checker: ^Checker, expression: Node_Id, hint: Type) -> T
 	return TYPE_INVALID
 }
 
+// `Color.Red`: the member of an enum, whose type is the enum's
+enum_member_type :: proc(checker: ^Checker, selector: Node_Id, named: Type) -> Type {
+	tree := checker.tree
+	base := Node_Id(tree.nodes[selector].slots[0])
+	name := atom_text(tree, tree.nodes[selector].atom)
+	if type_kind(tree, named) != .Enum {
+		type_error(checker, base, "`%s` is a type: only an enum has members", callee_name(tree, base))
+	} else if _, has_member := find_member(tree, named, name); !has_member {
+		diagnostic := type_error(checker, selector, "enum `%s` has no member `%s`", type_name(tree, named), name)
+		diagnostic.label = "no such member"
+		suggest_similar(checker, diagnostic, "member", name, member_names(checker, named))
+	}
+	tree.types[base] = named
+	return named
+}
+
+// `rl.Color` where it's a type: a Selector whose base is a package and whose name is one of its types
+qualified_type_of :: proc(checker: ^Checker, selector: Node_Id) -> (type: Type, ok: bool) {
+	tree := checker.tree
+	node := tree.nodes[selector]
+	package_symbol := package_named(checker, Node_Id(node.slots[0])) or_return
+	member, found := lookup_in_package(checker, package_symbol.name, node.atom)
+	if !found || member.kind != .Type_Name do return TYPE_INVALID, false
+	return named_type(checker, member), true
+}
+
 // `fmt.println` as a value, `Color.Red`, or a field: `point.x`, `pointer.x`, `points[i].x`
 selector_type :: proc(checker: ^Checker, selector: Node_Id) -> Type {
 	tree := checker.tree
 	node := tree.nodes[selector]
 	base := Node_Id(node.slots[0])
 	name := atom_text(tree, node.atom)
-	if base_node := tree.nodes[base]; base_node.kind == .Identifier {
+	base_node := tree.nodes[base]
+	if base_node.kind == .Identifier {
 		if symbol, found := lookup(checker, base_node.atom); found {
 			#partial switch symbol.kind {
 			case .Package:
 				if declaration, found := file_member(checker, selector, symbol); found {
+					if declaration.kind == .Type_Name {
+						report(checker, .Not_A_Value, selector, selector_name(tree, selector), "a type")
+						return TYPE_INVALID
+					}
 					tree.calls[selector] = {.Member, declaration.node}
 					if declaration.kind == .Procedure do return procedure_value_type(checker, declaration.node)
 					return declaration.type
@@ -298,21 +329,24 @@ selector_type :: proc(checker: ^Checker, selector: Node_Id) -> Type {
 				}
 				return TYPE_INVALID
 			case .Type_Name:
-				named := named_type(checker, symbol)
-				if type_kind(tree, named) != .Enum {
-					type_error(checker, base, "`%s` is a type: only an enum has members", atom_text(tree, base_node.atom))
-				} else if _, has_member := find_member(tree, named, name); !has_member {
-					diagnostic := type_error(checker, selector, "enum `%s` has no member `%s`", type_name(tree, named), name)
-					diagnostic.label = "no such member"
-					suggest_similar(checker, diagnostic, "member", name, member_names(checker, named))
-				}
-				tree.types[base] = named
-				return named
+				return enum_member_type(checker, selector, named_type(checker, symbol))
 			}
 		}
+	} else if base_node.kind == .Selector {
+		// `rl.KeyboardKey.SPACE`: the enum is a member of a package
+		if named, is_type := qualified_type_of(checker, base); is_type do return enum_member_type(checker, selector, named)
 	}
 	base_type := tree.nodes[base].kind == .Index ? index_type(checker, base, true) : check_value(checker, base)
 	tree.types[base] = base_type
+	if underlying_kind(tree, base_type) == .Context {
+		for field in CONTEXT_FIELDS do if field.name == name do return field.type
+		diagnostic := type_error(checker, selector, "`context` has no field `%s`", name)
+		diagnostic.label = "no such field"
+		names := make([]string, len(CONTEXT_FIELDS), checker.temporary)
+		for field, index in CONTEXT_FIELDS do names[index] = field.name
+		suggest_similar(checker, diagnostic, "field", name, names)
+		return TYPE_INVALID
+	}
 	struct_type := underlying(tree, base_type)
 	if type_kind(tree, struct_type) == .Pointer do struct_type = underlying(tree, type_element(tree, struct_type)) // `pointer.x` goes through it
 	if type_kind(tree, struct_type) == .Struct {
@@ -480,6 +514,10 @@ check_call :: proc(checker: ^Checker, call: Node_Id) -> Type {
 		switch {
 		case found && symbol.kind == .Procedure:
 			return check_procedure_call(checker, call, symbol.node)
+		case found && symbol.kind == .Type_Name && symbol.node != 0 && is_generic_record(tree, symbol.node):
+			check_each_argument(checker, arguments)
+			type_error(checker, callee, "`%s` is a generic type: it is written where a type is, like `%s(...){{...}}`", name, name)
+			return TYPE_INVALID
 		case found && symbol.kind == .Type_Name:
 			return check_conversion(checker, call, named_type(checker, symbol))
 		case found && symbol.kind == .Package:
@@ -497,9 +535,16 @@ check_call :: proc(checker: ^Checker, call: Node_Id) -> Type {
 	} else if callee_node.kind == .Selector {
 		if base := tree.nodes[callee_node.slots[0]]; base.kind == .Identifier {
 			if symbol, found := lookup(checker, base.atom); found && symbol.kind == .Package {
-				if declaration, is_file_member := file_member(checker, callee, symbol); is_file_member && declaration.kind == .Procedure {
-					tree.calls[callee] = {.Member, declaration.node}
-					return check_procedure_call(checker, call, declaration.node)
+				if declaration, is_file_member := file_member(checker, callee, symbol); is_file_member {
+					switch declaration.kind {
+					case .Procedure:
+						tree.calls[callee] = {.Member, declaration.node}
+						return check_procedure_call(checker, call, declaration.node)
+					case .Type_Name: // `rl.Color(x)`
+						return check_conversion(checker, call, named_type(checker, declaration))
+					case .Constant, .Variable, .Package: // a value that may hold a procedure
+						return check_value_call(checker, call)
+					}
 				}
 				return check_package_call(checker, call, symbol)
 			}
@@ -634,20 +679,26 @@ check_package_call :: proc(checker: ^Checker, call: Node_Id, package_symbol: Sym
 	}
 	for type, index in types {
 		#partial switch underlying_kind(tree, type) {
-		case .Array, .Soa_Array, .Slice, .Dynamic_Array, .Allocator, .Procedure, .Struct, .Union, .Distinct:
+		case .Array, .Soa_Array, .Slice, .Dynamic_Array, .Allocator, .Context, .Procedure, .Struct, .Union, .Distinct:
 			type_error(checker, arguments[index], "`%s` can't print %s", selector_name(tree, callee), phrase(checker, type))
 		}
 	}
 	return member.result
 }
 
-// `strings.contains` where `strings` is a package written in funC: its declarations are in the file under the
-// package's name, `strings_contains`, so that two packages can have a `contains` each
+// `rl.InitWindow`, or `strings.contains` where `strings` is a package written in funC. The declarations of a
+// package that came with a name (tree.packages) are found by it; a `core:` package puts `name_` in front of
+// each, so that two of them can have a `contains` each
 file_member :: proc(checker: ^Checker, selector: Node_Id, package_symbol: Symbol) -> (declaration: Symbol, found: bool) {
 	tree := checker.tree
-	if find_package(atom_text(tree, tree.nodes[package_symbol.node].atom)) != nil do return {}, false
-	prefixed := strings.concatenate({atom_text(tree, package_symbol.name), "_", atom_text(tree, tree.nodes[selector].atom)}, checker.temporary)
+	path := atom_text(tree, tree.nodes[package_symbol.node].atom)
+	if find_package(path) != nil do return {}, false
+	member_name := atom_text(tree, tree.nodes[selector].atom)
 	// a name that was never written has no atom, and so no declaration
+	if atom, written := tree.atoms.lookup[member_name]; written {
+		if declaration, found = lookup_in_package(checker, package_symbol.name, atom); found do return
+	}
+	prefixed := strings.concatenate({package_alias(path), "_", member_name}, checker.temporary)
 	atom := tree.atoms.lookup[prefixed] or_return
 	declaration, found = lookup(checker, atom)
 	return declaration, found && (declaration.kind == .Procedure || declaration.kind == .Constant)
@@ -657,6 +708,10 @@ file_member :: proc(checker: ^Checker, selector: Node_Id, package_symbol: Symbol
 package_member :: proc(checker: ^Checker, selector: Node_Id, package_symbol: Symbol) -> (member: ^Package_Member, ok: bool) {
 	tree := checker.tree
 	known := find_package(atom_text(tree, tree.nodes[package_symbol.node].atom))
+	if known == nil && package_symbol.resolved {
+		unknown_member(checker, selector, package_symbol, tree.nodes[selector].atom)
+		return nil, false
+	}
 	if known == nil do return nil, true // already reported at the import
 	member_name := atom_text(tree, tree.nodes[selector].atom)
 	for &candidate in known.members do if candidate.name == member_name do return &candidate, true

@@ -8,14 +8,14 @@ layout    = free
 type.i32 = int
 
 file   = '(package ' package ')' declarations*line
-import = '(import ' path:string ')'
+import = '(import ' [alias ' '] path:string ')'
 directive = '(directive ' name ' ' arguments+' ' [' ' target] ')'
 typed_var = '(def ' name ' :' type [' ' value] ')'
 const = '(defconst ' name ' ' value ')'
 alias = '(type_alias ' name ' ' type ')'
 distinct = '(distinct ' name ' ' base ')'
-struct = '(defstruct ' name indent fields*line dedent ')'
-union = '(defunion ' name variants+' ' ')'
+struct = '(defstruct ' name [' (' parameters*' ' ')'] indent fields*line dedent ')'
+union = '(defunion ' name [' (' parameters*' ' ')'] variants+' ' ')'
 enum = '(defenum ' name members+' ' ')'
 member = '(enum_member ' name [' ' value] ')'
 bit_set = '(bit_set ' name ' ' element ')'
@@ -28,6 +28,8 @@ div_assign = '(/= ' target ' ' value ')'
 proc   = '(defn ' name ' [' parameters*' ' ']' [' -> ' result] indent newline body dedent ')'
 param  = name ':' type
 type   = name
+qualified_type = package '.' name
+generic_type = '(' name ' ' arguments*' ' ')'
 poly = '(poly_type ' name ')'
 array = '(array_of ' length ' ' element ')'
 soa_array = '(soa_array_of ' length ' ' element ')'

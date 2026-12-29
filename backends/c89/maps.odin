@@ -27,6 +27,7 @@ static void $GROW($MAP *map, long capacity)
     $MAP bigger;
     long index;
     unsigned long mask, slot;
+    if (map->allocator.allocate == NULL && map->keys == NULL) map->allocator = funC_context.allocator;
     bigger = *map;
     bigger.keys = ($KEY *)funC_allocate(map->allocator, (unsigned long)capacity * sizeof($KEY));
     bigger.values = ($VALUE *)funC_allocate(map->allocator, (unsigned long)capacity * sizeof($VALUE));
@@ -133,6 +134,7 @@ map_function :: proc(generator: ^Generator, map_type: lang.Type, which: string) 
 		generator.uses_string = true
 		allocate_helper(generator)
 		release_helper(generator)
+		context_variable(generator)
 		define_type(generator, lang.underlying(tree, map_type))
 		key_kind := lang.underlying_kind(tree, key)
 		hash: string
