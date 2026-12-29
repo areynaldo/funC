@@ -14,7 +14,7 @@
 (function (root) {
 	const escapeHtml = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 	const { label, category } = FuncViews;
-	const CHAR = 7.3, LINE = 17, HEAD = 26, MOST_BOXES = 120, MOST_STATEMENTS = 80;
+	const CHAR = 7.3, LINE = 17, HEAD = 26, MOST_BOXES = 120, MOST_LINES = 8, MOST_COLUMNS = 44, MOST_STATEMENTS = 80;
 	const clip = (text, most) => (text.length > most ? text.slice(0, most - 1) + "…" : text);
 	const DETAILS = ["names", "signatures", "statements"];
 
@@ -197,7 +197,7 @@
 			let top = doc.rowOfUid(this.focus);
 			if (top < 0) {
 				top = doc.children[0][0] ?? -1;
-				if (top < 0) return { nodes: [], edges: [], direction: "LR" };
+				if (top < 0) return { nodes: [], edges: [], direction: "TB" };
 				this.focus = doc.uid(top);
 			}
 			// how deep to open: as deep as keeps the boxes few enough to read
@@ -210,14 +210,24 @@
 			const walk = (row, depth) => {
 				const uid = doc.uid(row), kids = doc.children[row];
 				const folded = kids.length > 0 && (this.collapsed.has(uid) || (depth >= limit && !this.expanded.has(uid)));
-				const name = label(doc.kindName(row));
-				// folded: what is under it, as it is written in the syntax in use
-				const code = folded ? clip(this.source(row).replace(/\s+/g, " ").trim(), 60) : "";
+				// folded: what is under it, as it is written in the syntax in use, with its own lines
+				let lines = [];
+				if (folded) {
+					lines = this.source(row).replace(/\t/g, "    ").split("\n").map((line) => line.replace(/\s+$/, ""));
+					const indents = lines.slice(1).filter((line) => line.trim()).map((line) => line.length - line.trimStart().length);
+					const strip = indents.length ? Math.min(...indents) : 0;
+					lines = lines.map((line, index) => (index === 0 ? line.trim() : line.slice(strip))).filter((line, index) => index === 0 || line.trim());
+					if (lines.length > MOST_LINES) lines = [...lines.slice(0, MOST_LINES - 1), "…"];
+					lines = lines.map((line) => clip(line, MOST_COLUMNS));
+				}
 				const shown = doc.isHole(row) ? "?" : clip(doc.atom(row), 18);
+				const name = label(doc.kindName(row));
 				const html = `<div class="dh">${kids.length ? `<span class="tog" data-act="fold">${folded ? "▸" : "▾"}</span>` : ""}<span class="chip">${escapeHtml(name)}</span>` +
-					(shown ? `<span class="a">${escapeHtml(shown)}</span>` : "") + (folded ? `<code class="src">${escapeHtml(code)}</code>` : "") + `</div>`;
+					(shown ? `<span class="a">${escapeHtml(shown)}</span>` : "") + `</div>` + (lines.length ? `<pre class="src">${escapeHtml(lines.join("\n"))}</pre>` : "");
 				const note = doc.commentsOf(row), tip = [...note.before, note.after].filter(Boolean).join(" ");
-				nodes.push({ id: String(uid), uid, row, tip, w: (kids.length ? 28 : 14) + name.length * 7 + 14 + (shown ? shown.length * CHAR + 8 : 0) + (folded ? code.length * 7 + 14 : 0), h: HEAD, html, cls: "c-" + category(doc, doc.kind(row)), flat: true });
+				const head = (kids.length ? 28 : 14) + name.length * 7 + 14 + (shown ? shown.length * CHAR + 8 : 0);
+				const widest = lines.reduce((most, line) => Math.max(most, line.length), 0);
+				nodes.push({ id: String(uid), uid, row, tip, w: Math.max(head, widest * 7.3 + 20), h: HEAD + (lines.length ? lines.length * 15 + 10 : 0), html, cls: "c-" + category(doc, doc.kind(row)) + (lines.length ? " tall" : ""), flat: true });
 				if (folded) return;
 				let previous = -1;
 				for (const kid of kids) {
@@ -228,7 +238,7 @@
 				}
 			};
 			walk(top, 0);
-			return { nodes, edges, direction: "LR" };
+			return { nodes, edges, direction: "TB" };
 		}
 
 		// ---- drawing ----
