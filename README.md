@@ -19,21 +19,18 @@ fib :: proc(n: int) -> int {               def fib(n: int) -> int:
 
 Edit one view. The other views change with it. Nothing is lost.
 
-## Where it comes from
+## Credits
 
-funC borrows from a few places, and says so:
+funC has few ideas of its own. Most of what is good in it was someone else's first, and here is whose:
 
-- **[Odin](https://odin-lang.org).** The language's shape: plain data, explicit allocators, `proc`, `struct`, `union`, `bit_set`, `distinct`, `#soa`, `defer`, and bindings written as packages (`vendor:`) instead of generated blobs. The Odin view is the default one, and the compiler itself is written in Odin.
-- **[Jai](https://github.com/BSVino/JaiPrimer/blob/master/JaiPrimer.md).** Metaprogramming in the same language: hygienic macros, `#run`-style compile-time work and `#meta` procedures that add declarations, with no second macro language and no string templates.
-- **Dion** (Dion Systems: Ryan Fleury and Allen Webster, "Mr. 4th Dimention"). The idea that a program is a structure and not text: the tree is the source of truth, and the editor shows whichever notation you like. funC's `.syntax` files, stable node identity and annotations on the tree follow from that.
+- **[Odin](https://odin-lang.org), by Ginger Bill (Bill Hall).** The shape of the language: plain data, explicit allocators, `proc`, `struct`, `union`, `bit_set`, `distinct`, `#soa`, `defer`, and bindings written as packages (`vendor:`). The Odin view is the default one and the compiler is written in Odin. Generic structs, the implicit `context` and import aliases were worked out by reading Odin's own checker (`check_type.cpp`) and rewritten for funC's tree.
+- **[Dion Systems](https://dion.systems), Ryan Fleury and Allen Webster.** A program is a structure, not text: the tree is the source of truth and the editor shows whichever notation you like. The `.syntax` files, stable node identity and annotations on the tree follow from that.
+- **[Hazel](https://hazel.org), Cyrus Omar and the Hazel group** (*Live Functional Programming with Typed Holes*, POPL 2019). Typed holes: deleting a node leaves a hole instead of a broken program, so the tree stays well formed while you edit. The structure editor in `web/editor/` is built on that idea.
+- **[Jai](https://github.com/BSVino/JaiPrimer/blob/master/JaiPrimer.md), Jonathan Blow.** Metaprogramming in the same language: hygienic macros, `#run`-style compile-time work and `#meta` procedures that add declarations, with no second macro language and no string templates. **Zig** (Andrew Kelley) and **Nim** (Andreas Rumpf) hold the same line.
+- **rxi, Casey Muratori (Handmade Hero) and the data-oriented design of Mike Acton and Richard Fabian.** How the code is written: plain data, flat procedures, small steps (see `docs/STYLE.md`).
+- **Vim, Bram Moolenaar.** The editor's keys.
 
-- **Odin's checker, specifically.** Generic structs, the implicit `context` allocator, import aliases and the way a parametric type is instantiated and cached were worked out by reading Odin's own `check_type.cpp` and its parapoly design, then rewritten for funC's tree.
-- **[Hazel](https://hazel.org).** The editor demo's holes: deleting a node leaves a typed hole instead of an invalid program, so the tree stays well formed while you edit it. The rest of the structure-editor idea (dragging blocks, no text in between) comes from there too.
-- **Zig, Nim and Jai** for macros that are ordinary code in the same language, not a second macro syntax.
-- **[rxi](https://github.com/rxi), Handmade and data-oriented design** for how the code is written: plain data, flat procedures and small steps (see `docs/STYLE.md`).
-- **Vim** for the editor's keys.
-
-Everything else in the repository is our own take on those ideas. If you know any of them, the names and the habits should feel familiar.
+Everything else is our own take on those ideas. Mistakes are ours, not theirs.
 
 ## Why use it
 
