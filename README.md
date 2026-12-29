@@ -23,11 +23,12 @@ Edit one view. The other views change with it. Nothing is lost.
 
 funC has few ideas of its own. Most of what is good in it was someone else's first, and here is whose:
 
-- **[Odin](https://odin-lang.org), by Ginger Bill (Bill Hall).** The shape of the language: plain data, explicit allocators, `proc`, `struct`, `union`, `bit_set`, `distinct`, `#soa`, `defer`, and bindings written as packages (`vendor:`). The Odin view is the default one and the compiler is written in Odin. Generic structs, the implicit `context` and import aliases were worked out by reading Odin's own checker (`check_type.cpp`) and rewritten for funC's tree.
-- **[Dion Systems](https://dion.systems), Ryan Fleury and Allen Webster.** A program is a structure, not text: the tree is the source of truth and the editor shows whichever notation you like. The `.syntax` files, stable node identity and annotations on the tree follow from that.
-- **[Hazel](https://hazel.org), Cyrus Omar and the Hazel group** (*Live Functional Programming with Typed Holes*, POPL 2019). Typed holes: deleting a node leaves a hole instead of a broken program, so the tree stays well formed while you edit. The structure editor in `web/editor/` is built on that idea.
-- **[Jai](https://github.com/BSVino/JaiPrimer/blob/master/JaiPrimer.md), Jonathan Blow.** Metaprogramming in the same language: hygienic macros, `#run`-style compile-time work and `#meta` procedures that add declarations, with no second macro language and no string templates. **Zig** (Andrew Kelley) and **Nim** (Andreas Rumpf) hold the same line.
-- **Vim, Bram Moolenaar.** The editor's keys.
+- [Odin](https://odin-lang.org) (Ginger Bill): the language and its checker. The shape of the language: plain data, explicit allocators, `proc`, `struct`, `union`, `bit_set`, `distinct`, `#soa`, `defer`, and bindings written as packages (`vendor:`). The Odin view is the default one and the compiler is written in Odin. Generic structs, the implicit `context` and import aliases were worked out by reading Odin's own checker (`check_type.cpp`) and rewritten for funC's tree.
+- [Dion Systems](https://dion.systems) (Ryan Fleury, Allen Webster): a program is a structure, not text. The tree is the source of truth and the editor shows whichever notation you like. The `.syntax` files, stable node identity and annotations on the tree follow from that.
+- [Hazel](https://hazel.org) (Cyrus Omar and the Hazel group): typed holes (*Live Functional Programming with Typed Holes*, POPL 2019). Deleting a node leaves a hole instead of a broken program, so the tree stays well formed. The structure editor in `web/editor/` is built on that idea.
+- Jai (Jonathan Blow), Zig (Andrew Kelley), Nim (Andreas Rumpf): macros in the same language. Hygienic macros, `#run`-style compile-time work and `#meta` procedures that add declarations, with no second macro language and no string templates.
+- Vim (Bram Moolenaar): the editor keys.
+- [dagre](https://github.com/dagrejs/dagre) (Chris Pettitt), [panzoom](https://github.com/anvaka/panzoom) (Andrei Kashcha): the diagram.
 
 Everything else is our own take on those ideas. Mistakes are ours, not theirs.
 
