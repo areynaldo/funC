@@ -21,13 +21,19 @@ Edit one view. The other views change with it. Nothing is lost.
 
 ## Where it comes from
 
-funC borrows from three places, and says so:
+funC borrows from a few places, and says so:
 
 - **[Odin](https://odin-lang.org).** The language's shape: plain data, explicit allocators, `proc`, `struct`, `union`, `bit_set`, `distinct`, `#soa`, `defer`, and bindings written as packages (`vendor:`) instead of generated blobs. The Odin view is the default one, and the compiler itself is written in Odin.
 - **[Jai](https://github.com/BSVino/JaiPrimer/blob/master/JaiPrimer.md).** Metaprogramming in the same language: hygienic macros, `#run`-style compile-time work and `#meta` procedures that add declarations, with no second macro language and no string templates.
 - **Dion** (Dion Systems: Ryan Fleury and Allen Webster, "Mr. 4th Dimention"). The idea that a program is a structure and not text: the tree is the source of truth, and the editor shows whichever notation you like. funC's `.syntax` files, stable node identity and annotations on the tree follow from that.
 
-Everything else in the repository is our own take on those ideas. If you know any of the three, the names and the habits should feel familiar.
+- **Odin's checker, specifically.** Generic structs, the implicit `context` allocator, import aliases and the way a parametric type is instantiated and cached were worked out by reading Odin's own `check_type.cpp` and its parapoly design, then rewritten for funC's tree.
+- **[Hazel](https://hazel.org).** The editor demo's holes: deleting a node leaves a typed hole instead of an invalid program, so the tree stays well formed while you edit it. The rest of the structure-editor idea (dragging blocks, no text in between) comes from there too.
+- **Zig, Nim and Jai** for macros that are ordinary code in the same language, not a second macro syntax.
+- **[rxi](https://github.com/rxi), Handmade and data-oriented design** for how the code is written: plain data, flat procedures and small steps (see `docs/STYLE.md`).
+- **Vim** for the editor's keys.
+
+Everything else in the repository is our own take on those ideas. If you know any of them, the names and the habits should feel familiar.
 
 ## Why use it
 
