@@ -4,7 +4,7 @@
 
 funC stores a program as a tree, not as text. Read and write it in the syntax you like; the program stays the same.
 
-![Figure 1. A program is a tree. Each syntax is a view that reads and writes it; the compiler works on the tree.](docs/figure.svg)
+![Figure 1. A program is a tree. Each syntax is a view that reads and writes it; the compiler works on the tree.](docs/overview.svg)
 
 - **Ten views:** Odin, Rust, Go, Python, GDScript, Lua, C, Haskell, Lisp and the tree form. A view is a short `.syntax` file.
 - **Macros in the same language.** A `#macro` is a normal procedure. A `#meta` procedure writes declarations at build time.
@@ -13,7 +13,7 @@ funC stores a program as a tree, not as text. Read and write it in the syntax yo
 
 ## Try it
 
-The [playground](https://areynaldo.com/func/) runs in the browser. From a checkout (build with `odin build cli -out:bin/funC.exe`):
+The [playground](https://areynaldo.com/func/editor/) runs in the browser. From a checkout (build with `odin build cli -out:bin/funC.exe`):
 
 ```text
 funC check examples/fib.func              check a program
