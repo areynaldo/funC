@@ -216,3 +216,5 @@ kbd { font: 12px var(--mono); border: 1px solid var(--edge); padding: 0 4px; bac
 .src { font: 12px var(--mono); color: var(--dim); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .row .src { margin-left: 8px; }
 .dn.flat .src { margin-left: 4px; }
+
+.source { display: inline-flex; align-items: center; gap: 0.35em; }
