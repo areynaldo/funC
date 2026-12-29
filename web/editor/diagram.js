@@ -14,7 +14,7 @@
 (function (root) {
 	const escapeHtml = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 	const { label, category } = FuncViews;
-	const CHAR = 7.3, LINE = 17, HEAD = 26, MOST_BOXES = 120, MOST_LINES = 8, MOST_COLUMNS = 44, MOST_STATEMENTS = 80;
+	const CHAR = 7.3, LINE = 17, HEAD = 26, READABLE = 0.9, MOST_BOXES = 120, MOST_LINES = 8, MOST_COLUMNS = 44, MOST_STATEMENTS = 80;
 	const clip = (text, most) => (text.length > most ? text.slice(0, most - 1) + "…" : text);
 	const DETAILS = ["names", "signatures", "statements"];
 
@@ -273,6 +273,8 @@
 			}
 			const size = layout.graph();
 			this.size = { width: size.width || 0, height: size.height || 0 };
+			const first = graph.nodes[0];
+			this.rootX = this.level === "detail" && first ? layout.node(first.id).x : null; // the AST is opened on its root
 			this.edges.setAttribute("width", this.size.width);
 			this.edges.setAttribute("height", this.size.height);
 			this.edges.innerHTML = paths;
@@ -300,9 +302,10 @@
 			const { width, height } = this.size;
 			const room = { width: this.surface.clientWidth, height: this.surface.clientHeight };
 			if (!width || !room.width) return;
-			const scale = Math.min(1, room.width / width, room.height / height);
+			// never smaller than readable: a big picture is centred and panned, not shrunk to dust
+			const scale = Math.max(READABLE, Math.min(1, room.width / width, room.height / height));
 			this.zoom.zoomAbs(0, 0, scale);
-			this.zoom.moveTo(Math.max(0, (room.width - width * scale) / 2), Math.max(0, (room.height - height * scale) / 2));
+			this.zoom.moveTo(this.rootX !== null && width * scale > room.width ? room.width / 2 - this.rootX * scale : (room.width - width * scale) / 2, Math.max(0, (room.height - height * scale) / 2));
 		}
 
 		// ---- the detail follows the zoom ----

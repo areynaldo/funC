@@ -129,7 +129,7 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; ga
 
 /* the diagram: boxes (dagre lays them out, panzoom moves them) and arrows */
 #diagram { display: flex; flex-direction: column; overflow: hidden; }
-.dbar { display: flex; gap: .6rem; align-items: center; padding: 3px 8px; border-bottom: 1px solid var(--line); font: .8rem var(--sans); flex: none; }
+.dbar { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; padding: 3px 8px; border-bottom: 1px solid var(--line); font: .8rem var(--sans); flex: none; }
 .dsurface { flex: 1; min-height: 0; overflow: hidden; position: relative; cursor: grab; }
 .dcanvas { position: absolute; left: 0; top: 0; }
 .dedges { position: absolute; left: 0; top: 0; pointer-events: none; color: var(--fg); overflow: visible; }
