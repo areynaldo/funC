@@ -150,6 +150,18 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; ga
 .dn.flat .dh { flex-direction: row; justify-content: flex-start; gap: 5px; height: 100%; border: 0; }
 .dn.flat .fold { font: 11px var(--sans); color: var(--dim); }
 .dn .tog { width: 10px; }
+/* the statements level: the code in boxes, blocks nested, an arrow down between neighbours */
+.flow { display: inline-block; padding: 20px; min-width: 260px; }
+.sn { position: relative; border: 1px solid var(--edge); background: var(--bg); margin: 0 0 16px; cursor: pointer; }
+.sn:not(:last-child)::after { content: "↓"; position: absolute; left: 12px; bottom: -16px; font: 12px/16px var(--sans); color: var(--dim); }
+.sn.sel { outline: 2px solid var(--fg); outline-offset: 2px; }
+.sh { display: flex; align-items: baseline; gap: 8px; padding: 3px 8px; background: var(--misc); }
+.sh code { font: 12.5px var(--mono); white-space: pre; }
+.sn.c-decl > .sh { background: var(--decl); }
+.sn.c-stmt > .sh { background: var(--stmt); }
+.sn.c-expr > .sh { background: var(--expr); }
+.sb { padding: 14px 12px 12px 24px; border-top: 1px solid var(--line); }
+.sl { font: 11px var(--sans); color: var(--dim); margin: 0 0 6px; }
 .crumbs { font: 0.8rem var(--sans); color: var(--dim); }
 .crumbs a { cursor: pointer; }
 
@@ -186,3 +198,10 @@ kbd { font: 12px var(--mono); border: 1px solid var(--edge); padding: 0 4px; bac
 
 /* a declaration that is off screen costs nothing to lay out */
 .decl { content-visibility: auto; contain-intrinsic-size: auto 160px; }
+
+/* comments, as notes beside what they are about */
+.cm { font: italic 11.5px var(--serif); color: var(--dim); }
+.row .cm { margin-left: 8px; overflow: hidden; text-overflow: ellipsis; }
+.sn > .cm { padding: 2px 8px; border-bottom: 1px dotted var(--line); }
+.sh .cm { margin-left: auto; padding-left: 12px; }
+.dn > .cm { padding: 1px 8px; border-top: 1px dotted var(--line); }

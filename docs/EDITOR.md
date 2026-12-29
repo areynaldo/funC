@@ -23,8 +23,9 @@ The transformations are displays: nothing is written back, and the program is no
 - **Overview** is a UML class diagram of the declarations. A box for each struct, enum, union, proc and constant, with its
   fields or its signature in a compartment. A solid arrow from a struct to the type a field holds, a dashed one from a
   procedure to the types it takes and the procedures it calls. Metadata shows as a stereotype (`«fn, macro»`, `«const, view: table»`).
-- **Declaration** is the tree of one declaration, a box for each node, opened to a readable depth (click ▸ to open more).
-  Double click a box of the overview to open it.
+- **Statements** is one declaration written out: a box for each statement with its code in it, blocks nested, an arrow down between neighbours, comments as notes. Double click a box to go down a level.
+- **AST** is the tree of one declaration, a box for each node, opened to a readable depth (click ▸ to open more).
+  Comments are read from the text, so they show in every syntax: in the outline, the overview and the statements.
 
 Wheel and drag move around; the buttons zoom and fit.
 

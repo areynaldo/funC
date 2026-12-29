@@ -4,28 +4,27 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>funC editor: a program is a tree</title>
-<meta name="description" content="Write a funC program as text in any syntax, and see the same tree as an outline, a diagram, a map, C89 or another display. Runs in your browser.">
+<meta name="description" content="funC editor">
 <link rel="stylesheet" href="editor.css">
 </head>
 <body>
 <header class="top">
 	<h1>funC editor</h1>
-	<p>Write the program on the left, in any syntax. On the right is the same tree: as an outline, a diagram at two levels, a map, or transformed.</p>
 	<nav><a href="/">home</a><a href="/projects/func/">about</a><a href="/func/">playground</a></nav>
 </header>
 
 <div class="bar">
-	<label>Example <select id="example" title="a program to start from"></select></label>
-	<label>Syntax <select id="view" title="the same tree, written in another syntax"></select></label>
-	<button id="vim" title="vim keys in the text (Esc, then : for commands)">vim</button>
+	<label>Example <select id="example"></select></label>
+	<label>Syntax <select id="view"></select></label>
+	<button id="vim">vim</button>
 	<span class="seg">
-		<button id="undo" title="undo (u, ctrl-z)">↶</button>
-		<button id="redo" title="redo (ctrl-r, ctrl-shift-z)">↷</button>
+		<button id="undo">↶</button>
+		<button id="redo">↷</button>
 	</span>
 	<span class="grow"></span>
 	<span id="status" class="status" role="status"></span>
-	<button id="share" title="copy a link to this program">copy link</button>
-	<button id="help" title="keys">?</button>
+	<button id="share">copy link</button>
+	<button id="help">?</button>
 </div>
 
 <main id="main">
@@ -36,7 +35,7 @@
 	<section class="pane" aria-label="view">
 		<div class="head">
 			<label class="title">Show
-				<select id="show" title="what to show of the tree">
+				<select id="show">
 					<optgroup label="the tree">
 						<option value="outline">Outline</option>
 						<option value="diagram">Diagram</option>
@@ -73,17 +72,16 @@
 	<h2>keys</h2>
 	<table class="keys">
 		<tr><th colspan="2">text</th></tr>
-		<tr><td>just type</td><td>the other side follows: it is the same tree</td></tr>
 		<tr><td><kbd>ctrl</kbd> <kbd>z</kbd> / <kbd>ctrl</kbd> <kbd>shift</kbd> <kbd>z</kbd></td><td>undo / redo</td></tr>
 		<tr><th colspan="2">outline (click it first)</th></tr>
 		<tr><td><kbd>j</kbd> <kbd>k</kbd> or arrows</td><td>next / previous node</td></tr>
 		<tr><td><kbd>h</kbd> <kbd>l</kbd></td><td>fold or go to the parent / unfold or go to the first child</td></tr>
 		<tr><td><kbd>space</kbd></td><td>fold / unfold</td></tr>
 		<tr><td><kbd>enter</kbd></td><td>go to the text</td></tr>
-		<tr><td>drag a node</td><td>move it: a line shows where it lands, and only places that take it show one</td></tr>
+		<tr><td>drag a node</td><td>move it</td></tr>
 		<tr><th colspan="2">diagram</th></tr>
-		<tr><td>click a box</td><td>select it; the text goes to it</td></tr>
-		<tr><td>double click a box (overview)</td><td>open the declaration: its tree, one box a node</td></tr>
+		<tr><td>click a box</td><td>select</td></tr>
+		<tr><td>double click a box</td><td>one level down</td></tr>
 		<tr><td>drag the paper, wheel</td><td>move around, zoom</td></tr>
 		<tr><th colspan="2">text, vim on</th></tr>
 		<tr><td><kbd>hjkl</kbd> <kbd>w</kbd> <kbd>b</kbd> <kbd>e</kbd> <kbd>0</kbd> <kbd>$</kbd> <kbd>gg</kbd> <kbd>G</kbd> <kbd>{</kbd> <kbd>}</kbd> <kbd>%</kbd></td><td>motions, with counts</td></tr>
@@ -105,6 +103,6 @@
 <script src="diagram.js"></script>
 <script src="map.js"></script>
 <script src="app.js"></script>
-<p class="inspired">Credits: <a href="https://odin-lang.org">Odin</a> (Ginger Bill) for the language and its checker; <a href="https://dion.systems">Dion Systems</a> (Ryan Fleury, Allen Webster) for a program being a structure, not text; <a href="https://hazel.org">Hazel</a> (Cyrus Omar and group) for typed holes and structure editing; Jai (Jonathan Blow), Zig (Andrew Kelley) and Nim (Andreas Rumpf) for macros in the same language. Diagram: <a href="https://github.com/dagrejs/dagre">dagre</a> and <a href="https://github.com/anvaka/panzoom">panzoom</a>.</p>
+<p class="inspired">Odin (Ginger Bill) · Dion Systems (Ryan Fleury, Allen Webster) · Hazel (Cyrus Omar) · Jai, Zig, Nim · <a href="https://github.com/dagrejs/dagre">dagre</a>, <a href="https://github.com/anvaka/panzoom">panzoom</a></p>
 </body>
 </html>

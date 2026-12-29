@@ -27,9 +27,10 @@
 			this.laidOut = "";
 			this.size = { width: 0, height: 0 };
 			host.innerHTML =
-				`<div class="dbar"><span class="seg"><button data-level="overview" title="the declarations and how they refer to each other">Overview</button>` +
-				`<button data-level="detail" title="the tree of one declaration">Declaration</button></span><span class="crumbs" data-crumbs></span><span class="grow"></span>` +
-				`<button data-zoom="out" title="zoom out">−</button><button data-zoom="in" title="zoom in">+</button><button data-zoom="fit" title="fit everything">fit</button></div>` +
+				`<div class="dbar"><span class="seg"><button data-level="overview">Overview</button>` +
+				`<button data-level="statements">Statements</button>` +
+				`<button data-level="detail">AST</button></span><span class="crumbs" data-crumbs></span><span class="grow"></span>` +
+				`<button data-zoom="out">−</button><button data-zoom="in">+</button><button data-zoom="fit">fit</button></div>` +
 				`<div class="dsurface"><div class="dcanvas"><svg class="dedges"></svg><div class="dnodes"></div></div></div>`;
 			this.surface = host.querySelector(".dsurface");
 			this.canvas = host.querySelector(".dcanvas");
@@ -38,7 +39,7 @@
 			this.canvas.style.transformOrigin = "0 0";
 			this.zoom = panzoom(this.canvas, {
 				maxZoom: 3, minZoom: 0.05, smoothScroll: false, zoomDoubleClickSpeed: 1,
-				beforeMouseDown: (event) => !!event.target.closest(".dn"),
+				beforeMouseDown: (event) => !!event.target.closest(".dn, .sn"),
 			});
 			host.addEventListener("click", (event) => this.click(event));
 			host.addEventListener("dblclick", (event) => this.doubleClick(event));
@@ -85,7 +86,8 @@
 				const stereotype = [kind === "proc" ? "fn" : kind, ...stereotypes].join(", ");
 				const width = Math.max(120, ...lines.map((line) => line.length * CHAR + 20), (title.length + 2) * 8.2 + 20, (stereotype.length + 4) * 6.4 + 20);
 				const height = HEAD + 14 + (lines.length ? lines.length * LINE + 8 : 0);
-				const node = { id: String(doc.uid(item)), uid: doc.uid(item), row: target, kind, w: width, h: height, title, stereotype, lines, cls: "c-" + category(doc, doc.kind(target)) };
+				const comments = doc.commentsOf(item), note = clip([...comments.before, comments.after].filter(Boolean).join(" "), 44);
+				const node = { id: String(doc.uid(item)), uid: doc.uid(item), row: target, kind, w: Math.max(width, note.length * 6 + 20), h: height + (note ? 18 : 0), title, stereotype, lines, note, cls: "c-" + category(doc, doc.kind(target)) };
 				nodes.push(node);
 				if (doc.atom(target)) declarations.set(doc.atom(target), node);
 			}
@@ -149,7 +151,8 @@
 				const shown = doc.isHole(row) ? "?" : clip(doc.atom(row), 18);
 				const html = `<div class="dh">${kids.length ? `<span class="tog" data-act="fold">${folded ? "▸" : "▾"}</span>` : ""}<span class="chip">${escapeHtml(name)}</span>` +
 					(shown ? `<span class="a">${escapeHtml(shown)}</span>` : "") + (folded ? `<span class="fold">+${doc.last[row] - row}</span>` : "") + `</div>`;
-				nodes.push({ id: String(uid), uid, row, w: (kids.length ? 28 : 14) + name.length * 7 + 14 + (shown ? shown.length * CHAR + 8 : 0) + (folded ? 36 : 0), h: HEAD, html, cls: "c-" + category(doc, doc.kind(row)), flat: true });
+				const note = doc.commentsOf(row), tip = [...note.before, note.after].filter(Boolean).join(" ");
+				nodes.push({ id: String(uid), uid, row, tip, w: (kids.length ? 28 : 14) + name.length * 7 + 14 + (shown ? shown.length * CHAR + 8 : 0) + (folded ? 36 : 0), h: HEAD, html, cls: "c-" + category(doc, doc.kind(row)), flat: true });
 				if (folded) return;
 				let previous = -1;
 				for (const kid of kids) {
@@ -163,11 +166,56 @@
 			return { nodes, edges, direction: "LR" };
 		}
 
+		// ---- the statements of one declaration: boxes with the code in them, blocks nested, an arrow down between neighbours ----
+
+		statementsRoot() {
+			const doc = this.doc;
+			let top = doc.rowOfUid(this.focus);
+			if (top < 0) { top = doc.children[0][0] ?? -1; if (top >= 0) this.focus = doc.uid(top); }
+			while (top >= 0 && doc.kindName(top) === "directive") top = this.child(top, "target");
+			return top;
+		}
+
+		// the box of a statement: its first line (up to where its blocks start) and, nested below, what is inside
+		flow(row) {
+			const doc = this.doc;
+			const nested = doc.children[row].filter((kid) => ["block", "else_if", "case"].includes(doc.kindName(kid)) || doc.schema.statement[doc.kind(kid)]);
+			let text = this.source(row);
+			if (nested.length) text = text.slice(0, Math.max(0, doc.indexOfByte(doc.start(nested[0])) - doc.indexOfByte(doc.start(row))));
+			text = clip(text.replace(/\s+/g, " ").replace(/\s*[{:]$/, "").trim(), 90);
+			let inside = "";
+			for (const kid of nested) {
+				if (doc.kindName(kid) === "block") {
+					if (this.fieldName(row, kid) === "otherwise") inside += `<div class="sl">else</div>`;
+					inside += doc.children[kid].map((statement) => this.flow(statement)).join("");
+				} else inside += this.flow(kid);
+			}
+			const comments = doc.commentsOf(row);
+			const note = comments.before.length ? `<div class="cm">${comments.before.map(escapeHtml).join("<br>")}</div>` : "";
+			return `<div class="sn c-${category(doc, doc.kind(row))}" data-uid="${doc.uid(row)}">${note}<div class="sh"><span class="chip">${escapeHtml(label(doc.kindName(row)))}</span><code>${escapeHtml(text)}</code>${comments.after ? `<span class="cm">${escapeHtml(comments.after)}</span>` : ""}</div>` +
+				(inside ? `<div class="sb">${inside}</div>` : "") + "</div>";
+		}
+
+		renderStatements() {
+			const top = this.statementsRoot();
+			this.edges.innerHTML = "";
+			this.nodes.innerHTML = top < 0 ? "" : `<div class="flow">${this.flow(top)}</div>`;
+			const flow = this.nodes.firstElementChild;
+			this.size = { width: flow ? flow.offsetWidth : 0, height: flow ? flow.offsetHeight : 0 };
+			this.canvas.style.width = this.size.width + "px";
+			this.canvas.style.height = this.size.height + "px";
+			this.updateBar();
+			this.markSelection(this.app.selectedRow());
+			const key = "statements:" + this.focus;
+			if (key !== this.laidOut) { this.laidOut = key; this.fit(); }
+		}
+
 		// ---- drawing ----
 
 		render() {
 			if (!this.visible || this.doc.n === 0) { this.stale = true; return; }
 			this.stale = false;
+			if (this.level === "statements") return this.renderStatements();
 			const graph = this.level === "overview" ? this.overviewGraph() : this.detailGraph();
 			const layout = new dagre.graphlib.Graph({ multigraph: true });
 			const down = graph.direction === "TB";
@@ -180,9 +228,9 @@
 			let boxes = "";
 			for (const node of graph.nodes) {
 				const place = layout.node(node.id);
-				const inside = node.flat ? node.html : `<div class="dh"><i>«${escapeHtml(node.stereotype)}»</i><b>${escapeHtml(node.title)}</b></div>` +
+				const inside = node.flat ? node.html : `<div class="dh"><i>«${escapeHtml(node.stereotype)}»</i><b>${escapeHtml(node.title)}</b></div>` + (node.note ? `<div class="cm">${escapeHtml(node.note)}</div>` : "") +
 					(node.lines.length ? `<div class="dc">${node.lines.map((line) => `<div>${escapeHtml(line)}</div>`).join("")}</div>` : "");
-				boxes += `<div class="dn ${node.cls}${node.flat ? " flat" : ""}" data-uid="${node.uid}" style="left:${(place.x - node.w / 2).toFixed(1)}px;top:${(place.y - node.h / 2).toFixed(1)}px;width:${node.w}px;height:${node.h}px">${inside}</div>`;
+				boxes += `<div class="dn ${node.cls}${node.flat ? " flat" : ""}"${node.tip ? ` title="${escapeHtml(node.tip)}"` : ""} data-uid="${node.uid}" style="left:${(place.x - node.w / 2).toFixed(1)}px;top:${(place.y - node.h / 2).toFixed(1)}px;width:${node.w}px;height:${node.h}px">${inside}</div>`;
 			}
 			let paths = `<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M1 1 L9 5 L1 9" fill="none" stroke="currentColor" stroke-width="1.4"/></marker></defs>`;
 			for (const edge of graph.edges) {
@@ -212,7 +260,7 @@
 		updateBar() {
 			const doc = this.doc;
 			for (const button of this.host.querySelectorAll("[data-level]")) button.classList.toggle("on", button.dataset.level === this.level);
-			const row = this.level === "detail" ? doc.rowOfUid(this.focus) : -1;
+			const row = this.level !== "overview" ? doc.rowOfUid(this.focus) : -1;
 			this.host.querySelector("[data-crumbs]").innerHTML = `<a data-level="overview">${escapeHtml(doc.atom(0) || "file")}</a>` + (row >= 0 ? ` › <b>${escapeHtml(doc.atom(row) || label(doc.kindName(row)))}</b>` : "");
 		}
 
@@ -231,21 +279,30 @@
 		onSelect(row) {
 			if (!this.visible) return;
 			const top = row >= 0 ? this.topOf(row) : -1;
-			if (this.level === "detail" && top >= 0 && this.doc.uid(top) !== this.focus) { this.focus = this.doc.uid(top); this.render(); return; }
+			if (this.level !== "overview" && top >= 0 && !this.within(row, this.doc.rowOfUid(this.focus))) { this.focus = this.doc.uid(top); this.render(); return; }
 			this.markSelection(row);
 		}
 
+		// whether a node is the other or inside it
+		within(row, ancestor) {
+			return ancestor >= 0 && (row === ancestor || this.doc.inside(row, ancestor));
+		}
+
 		markSelection(row) {
-			this.nodes.querySelectorAll(".dn.sel").forEach((element) => element.classList.remove("sel"));
+			this.nodes.querySelectorAll(".sel").forEach((element) => element.classList.remove("sel"));
 			if (row < 0) return;
-			const top = this.topOf(row);
-			const uid = this.level === "overview" ? (top >= 0 ? this.doc.uid(top) : -1) : this.doc.uid(row);
-			this.nodes.querySelector(`.dn[data-uid="${uid}"]`)?.classList.add("sel");
+			const doc = this.doc;
+			if (this.level === "overview") { const top = this.topOf(row); this.nodes.querySelector(`.dn[data-uid="${top >= 0 ? doc.uid(top) : -1}"]`)?.classList.add("sel"); return; }
+			// the box of the node, or of the nearest one around it that has a box
+			for (let at = row; at >= 0; at = doc.parent(at)) {
+				const element = this.nodes.querySelector(`[data-uid="${doc.uid(at)}"]`);
+				if (element) { element.classList.add("sel"); return; }
+			}
 		}
 
 		// bring the selected box to the middle if it is out of sight
 		reveal() {
-			const element = this.nodes.querySelector(".dn.sel");
+			const element = this.nodes.querySelector(".sel");
 			if (!element || !this.visible) return;
 			const box = element.getBoundingClientRect(), view = this.surface.getBoundingClientRect();
 			if (box.left >= view.left && box.right <= view.right && box.top >= view.top && box.bottom <= view.bottom) return;
@@ -265,7 +322,7 @@
 				else this.zoom.zoomTo(view.left + view.width / 2, view.top + view.height / 2, zoom.dataset.zoom === "in" ? 1.3 : 1 / 1.3);
 				return;
 			}
-			const node = event.target.closest(".dn");
+			const node = event.target.closest(".dn, .sn");
 			if (!node) return;
 			const uid = Number(node.dataset.uid);
 			const fold = event.target.closest("[data-act=fold]");
@@ -277,16 +334,17 @@
 			this.app.select(uid, "diagram");
 		}
 
-		// opening a declaration of the overview shows its tree
+		// opening a box goes one level down: a declaration of the overview to its statements, a statement to its tree
 		doubleClick(event) {
-			const node = event.target.closest(".dn");
-			if (!node || this.level !== "overview") return;
-			this.app.select(Number(node.dataset.uid), "diagram");
-			this.setLevel("detail");
+			const node = event.target.closest(".dn, .sn");
+			if (!node || this.level === "detail") return;
+			const uid = Number(node.dataset.uid);
+			this.app.select(uid, "diagram");
+			if (this.level === "statements") { this.focus = uid; this.level = "detail"; this.render(); } else this.setLevel("statements");
 		}
 
 		setLevel(level) {
-			if (level === "detail") {
+			if (level !== "overview") {
 				const row = this.app.selectedRow();
 				const top = row >= 0 ? this.topOf(row) : -1;
 				if (top >= 0) this.focus = this.doc.uid(top);

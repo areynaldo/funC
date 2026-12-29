@@ -122,11 +122,19 @@
 			let html = `<div class="n t c-${category(doc, kind)}${collapsed ? " collapsed" : ""}" data-uid="${uid}"><div class="own row">`;
 			html += kids.length ? `<span class="tog" data-act="toggle">${collapsed ? "▸" : "▾"}</span>` : `<span class="tog"></span>`;
 			if (fieldName) html += `<span class="fld">${escapeHtml(fieldName)}</span>`;
-			if (doc.isHole(row)) html += `<span class="hole" title="a value still to be written">?</span>`;
-			else html += `<span class="chip">${escapeHtml(label(name))}</span>` + (atom ? `<span class="a">${escapeHtml(atom)}</span>` : "");
+			if (doc.isHole(row)) html += `<span class="hole">?</span>`;
+			else html += `<span class="chip">${escapeHtml(label(name))}</span>` + (atom ? `<span class="a">${escapeHtml(atom)}</span>` : "") + this.commentHtml(row);
 			html += this.problemDot(row) + "</div>";
 			if (kids.length || this.hasEmptyPlace(row)) html += `<div class="kids">${this.treeChildren(row)}</div>`;
 			return html + "</div>";
+		}
+
+		// what was written around the node as a comment, as a note on its line
+		commentHtml(row) {
+			const comments = this.doc.commentsOf(row);
+			if (!comments.any) return "";
+			const all = [...comments.before, comments.after].filter(Boolean).join(" ");
+			return `<span class="cm" title="${escapeHtml(all)}">${escapeHtml(all.length > 60 ? all.slice(0, 59) + "…" : all)}</span>`;
 		}
 
 		hasEmptyPlace(row) {

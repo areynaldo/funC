@@ -131,6 +131,34 @@
 
 		// text positions are UTF-8 bytes in the module and UTF-16 units here
 		indexOfByte(byte) { return this.toIndex ? this.toIndex[Math.min(byte, this.toIndex.length - 1)] : byte; }
+		// the comments written around a node: the lines right above it (no blank line between), and one after it on its line.
+		// They are the comment tokens of the text, so they are the same in every syntax. `before` and `after` are the words without the marker
+		commentsOf(row) {
+			if (this.commentsFor !== this.tokens) {
+				this.commentsFor = this.tokens;
+				this.commentList = [];
+				for (let at = 0; at < this.tokens.length; at += 5) {
+					if (this.tokens[at + 2] === 4) this.commentList.push({ start: this.tokens[at], end: this.tokens[at] + this.tokens[at + 1] });
+				}
+			}
+			const list = this.commentList;
+			const words = (comment) => this.text.slice(this.indexOfByte(comment.start), this.indexOfByte(comment.end)).replace(/^\s*(\/\*+|\/\/+!?|#+|--+|;+)\s?/, "").replace(/\*\/\s*$/, "").trim();
+			const between = (from, to) => this.text.slice(this.indexOfByte(from), this.indexOfByte(to));
+			const start = this.start(row), end = this.end(row);
+			const before = [];
+			let edge = start;
+			for (let at = list.length - 1; at >= 0; at--) {
+				if (list[at].end > edge) continue;
+				const gap = between(list[at].end, edge);
+				if (!/^\s*$/.test(gap) || (gap.match(/\n/g) || []).length > 1) break;
+				before.unshift(words(list[at]));
+				edge = list[at].start;
+			}
+			const next = list.find((comment) => comment.start >= end);
+			const after = next && /^[ \t]*$/.test(between(end, next.start)) ? words(next) : "";
+			return { before, after, any: before.length > 0 || after !== "" };
+		}
+
 		byteOfIndex(index) { return this.toByte ? this.toByte[Math.min(index, this.toByte.length - 1)] : index; }
 
 		// ---- changing ----
