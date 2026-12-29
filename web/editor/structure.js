@@ -123,10 +123,16 @@
 			html += kids.length ? `<span class="tog" data-act="toggle">${collapsed ? "▸" : "▾"}</span>` : `<span class="tog"></span>`;
 			if (fieldName) html += `<span class="fld">${escapeHtml(fieldName)}</span>`;
 			if (doc.isHole(row)) html += `<span class="hole">?</span>`;
-			else html += `<span class="chip">${escapeHtml(label(name))}</span>` + (atom ? `<span class="a">${escapeHtml(atom)}</span>` : "") + this.commentHtml(row);
+			else html += `<span class="chip">${escapeHtml(label(name))}</span>` + (atom ? `<span class="a">${escapeHtml(atom)}</span>` : "") + this.commentHtml(row) + (collapsed && kids.length ? `<code class="src">${escapeHtml(this.collapsedCode(row))}</code>` : "");
 			html += this.problemDot(row) + "</div>";
 			if (kids.length || this.hasEmptyPlace(row)) html += `<div class="kids">${this.treeChildren(row)}</div>`;
 			return html + "</div>";
+		}
+
+		// a folded node shows its code, as written in the syntax in use
+		collapsedCode(row) {
+			const text = this.doc.text.slice(this.doc.indexOfByte(this.doc.start(row)), this.doc.indexOfByte(this.doc.end(row))).replace(/\s+/g, " ").trim();
+			return text.length > 80 ? text.slice(0, 79) + "…" : text;
 		}
 
 		// what was written around the node as a comment, as a note on its line

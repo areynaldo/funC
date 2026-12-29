@@ -211,3 +211,8 @@ kbd { font: 12px var(--mono); border: 1px solid var(--edge); padding: 0 4px; bac
 .toggles { display: inline-flex; gap: 0.6rem; }
 .toggles label { display: inline-flex; gap: 0.2rem; align-items: center; }
 .toggles input { margin: 0; }
+
+/* a folded node shows its code */
+.src { font: 12px var(--mono); color: var(--dim); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.row .src { margin-left: 8px; }
+.dn.flat .src { margin-left: 4px; }

@@ -211,11 +211,13 @@
 				const uid = doc.uid(row), kids = doc.children[row];
 				const folded = kids.length > 0 && (this.collapsed.has(uid) || (depth >= limit && !this.expanded.has(uid)));
 				const name = label(doc.kindName(row));
+				// folded: what is under it, as it is written in the syntax in use
+				const code = folded ? clip(this.source(row).replace(/\s+/g, " ").trim(), 60) : "";
 				const shown = doc.isHole(row) ? "?" : clip(doc.atom(row), 18);
 				const html = `<div class="dh">${kids.length ? `<span class="tog" data-act="fold">${folded ? "▸" : "▾"}</span>` : ""}<span class="chip">${escapeHtml(name)}</span>` +
-					(shown ? `<span class="a">${escapeHtml(shown)}</span>` : "") + (folded ? `<span class="fold">+${doc.last[row] - row}</span>` : "") + `</div>`;
+					(shown ? `<span class="a">${escapeHtml(shown)}</span>` : "") + (folded ? `<code class="src">${escapeHtml(code)}</code>` : "") + `</div>`;
 				const note = doc.commentsOf(row), tip = [...note.before, note.after].filter(Boolean).join(" ");
-				nodes.push({ id: String(uid), uid, row, tip, w: (kids.length ? 28 : 14) + name.length * 7 + 14 + (shown ? shown.length * CHAR + 8 : 0) + (folded ? 36 : 0), h: HEAD, html, cls: "c-" + category(doc, doc.kind(row)), flat: true });
+				nodes.push({ id: String(uid), uid, row, tip, w: (kids.length ? 28 : 14) + name.length * 7 + 14 + (shown ? shown.length * CHAR + 8 : 0) + (folded ? code.length * 7 + 14 : 0), h: HEAD, html, cls: "c-" + category(doc, doc.kind(row)), flat: true });
 				if (folded) return;
 				let previous = -1;
 				for (const kid of kids) {
